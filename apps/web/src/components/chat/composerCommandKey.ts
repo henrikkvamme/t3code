@@ -98,6 +98,12 @@ export function composerCommandKeyHandler(input: {
   /** Predicted next prompt that Tab or ArrowRight fills into an empty composer; Escape dismisses it. */
   readonly promptSuggestion: string | null;
   readonly dismissPromptSuggestion: () => void;
+  /** Tab takes the coach's edit, ArrowRight its next word, and Escape turns it down. */
+  readonly coach: {
+    readonly accept: () => boolean;
+    readonly acceptWord: () => boolean;
+    readonly dismiss: () => boolean;
+  };
 }) {
   const {
     keybindings,
@@ -135,6 +141,7 @@ export function composerCommandKeyHandler(input: {
     submitComposer,
     promptSuggestion,
     dismissPromptSuggestion,
+    coach,
   } = input;
 
   // The composer persists across threads. A recall from thread A must not
@@ -277,7 +284,7 @@ export function composerCommandKeyHandler(input: {
         dismissPromptSuggestion();
         return true;
       }
-      if (!menuIsActive) return false;
+      if (!menuIsActive) return coach.dismiss();
       dismissComposerTrigger(trigger);
       return true;
     }
@@ -318,6 +325,15 @@ export function composerCommandKeyHandler(input: {
     ) {
       // The typing guard must see this draft, so an approval that lands next is not answered with it.
       return applyPromptReplacement(0, 0, acceptedSuggestion);
+    }
+    if (
+      !menuIsActive &&
+      submissionIntent === null &&
+      !(event.shiftKey || event.altKey || event.metaKey || event.ctrlKey || event.isComposing) &&
+      event.keyCode !== 229
+    ) {
+      if (key === "Tab" && coach.accept()) return true;
+      if (key === "ArrowRight" && coach.acceptWord()) return true;
     }
     if ((key === "ArrowUp" || key === "ArrowDown") && submissionIntent === null) {
       return navigatePromptHistory(key === "ArrowUp" ? "backward" : "forward", event);

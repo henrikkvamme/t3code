@@ -417,6 +417,9 @@ import { HELD_COMPOSER_SEND_BANNER_ID } from "./ComposerHeldSendBanner";
 import { ComposerControlsBar } from "./ComposerControlsBar";
 import { composerCommandKeyHandler } from "./composerCommandKey";
 import { promptSuggestionToAccept, usePromptSuggestion } from "./usePromptSuggestion";
+import { PromptCoachLayer } from "./promptCoach/PromptCoachLayer";
+import type { AcceptedEdit } from "./promptCoach/coachStore";
+import { usePromptCoach } from "./promptCoach/usePromptCoach";
 import { useFreshSessionArmed } from "./freshSessionArms";
 
 function consumePasteAsTextShortcut(deadline: { current: number }): boolean {
@@ -2986,6 +2989,49 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     return hasMessageToSend;
   };
 
+  const readEarlierPrompts = useStableCallback(() =>
+    readPromptHistory().entries.map((entry) => entry.prompt),
+  );
+  const coach = usePromptCoach({
+    draftKey: composerDraftTargetKey,
+    draft: prompt,
+    enabled:
+      !hiddenThread &&
+      !composerMenuOpen &&
+      !activePendingProgress &&
+      !isComposerApprovalState &&
+      !voiceInputActive &&
+      !isComposerCollapsedMobile,
+    cwd: gitCwd,
+    skills: selectedProviderSkills,
+    earlierPrompts: readEarlierPrompts,
+  });
+  const applyCoachEdit = (accepted: AcceptedEdit | null) => {
+    if (!accepted) return false;
+    const { placed, selection } = accepted;
+    const end = placed.start + placed.text.length;
+    const caret = composerEditorRef.current?.readSelectionRange()?.end ?? placed.end;
+    return applyPromptReplacement(
+      placed.start,
+      placed.end,
+      placed.text,
+      selection
+        ? // Focusing again would collapse the selection.
+          { selectionAfterReplace: selection, focusEditorAfterReplace: false }
+        : {
+            // The caret stays with the word it was at.
+            expandedCursorAfterReplace:
+              caret >= placed.end ? caret + end - placed.end : Math.min(caret, end),
+          },
+    );
+  };
+  const acceptCoachEdit = useStableCallback(() => applyCoachEdit(coach.accept(promptRef.current)));
+  const acceptCoachWord = () => {
+    const caret = composerEditorRef.current?.readSelectionRange();
+    const atEnd = caret?.start === caret?.end && caret?.end === promptRef.current.length;
+    return atEnd && applyCoachEdit(coach.acceptWord(promptRef.current));
+  };
+
   const submitComposerRef = useRef<
     (
       dispatchMode?: ComposerDispatchMode,
@@ -3164,6 +3210,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       onResume();
       return true;
     }
+    const draftPrompt = promptRef.current;
+    if (!activePendingProgress && !isComposerApprovalState) {
+      promptRef.current = coach.promptToSend(draftPrompt);
+    }
     const submission = submitComposerDraft({
       resolve: m,
       prompt: promptRef.current,
@@ -3186,7 +3236,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       },
     });
     setComposerSubmissionError(submission.validationMessage);
-    if (!submission.didDispatch) return false;
+    if (!submission.didDispatch) {
+      promptRef.current = draftPrompt;
+      return false;
+    }
     onTypingGuardSend();
     if (shouldBlurMobileComposerOnSubmit()) {
       blurMobileComposerAfterSend();
@@ -3408,6 +3461,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         }),
       promptSuggestion: offeredPromptSuggestion,
       dismissPromptSuggestion,
+      coach: { accept: acceptCoachEdit, acceptWord: acceptCoachWord, dismiss: coach.dismiss },
     })(key, event, isTaskItem);
   };
 
@@ -5176,6 +5230,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         />
       ) : null}
       <div className="relative">
+        <PromptCoachLayer
+          coach={coach}
+          surfaceRef={composerMainSurfaceRef}
+          onAccept={acceptCoachEdit}
+        />
         <div
           data-chat-composer-main-surface="true"
           className={composerMainSurfaceClassName(composerProviderState.composerFrameClassName)}
@@ -5410,6 +5469,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     onCitationDraftSave={saveCitationDraftToPromptStable}
                     citationVoiceDraft={citationVoiceDraft}
                     onPaste={onComposerPasteStable}
+                    coachMarks={coach.marks}
+                    onCoachGhostFit={coach.onGhostFit}
                     placeholder={
                       isComposerApprovalState
                         ? activePendingApproval?.supportsFeedback

@@ -197,6 +197,11 @@ import {
 } from "@t3tools/client-runtime/composer-editor/attachment-insertion";
 import type { ComposerDraftContextRecords } from "./composerContextPresentation";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
+import {
+  type CoachMarks,
+  drawCoachMarks,
+  PromptCoachExtension,
+} from "./chat/promptCoach/coachDecorations";
 
 export interface ComposerPromptEditorHandle {
   focus: () => void;
@@ -271,6 +276,10 @@ export interface ComposerPromptEditorProps {
     event: React.ClipboardEvent<HTMLElement>,
     readClipboard: (plainTextOnly: boolean) => PastedComposerClipboard,
   ) => void;
+  /** What the prompt coach shows in the draft. */
+  coachMarks?: CoachMarks | undefined;
+  /** Reports whether the suggested words fit without making the editor taller. */
+  onCoachGhostFit?: ((fits: boolean) => void) | undefined;
   editorRef: React.RefObject<ComposerPromptEditorHandle | null>;
 }
 
@@ -1312,6 +1321,7 @@ function createComposerExtensions(richText: boolean) {
     ComposerContextReferenceExtension,
     ComposerChipSelectionExtension,
     ComposerImeSelectAll,
+    PromptCoachExtension,
     ...(richText
       ? [
           ComposerMarkdownSourceExtension,
@@ -1432,6 +1442,8 @@ function ComposerPromptEditorTiptapInner(
     onCitationDraftSave,
     citationVoiceDraft,
     onPaste,
+    coachMarks,
+    onCoachGhostFit,
     editorRef,
     restoreFocusRef,
   } = props;
@@ -2508,6 +2520,28 @@ function ComposerPromptEditorTiptapInner(
     isKnownModel,
     value,
   ]);
+
+  // Runs after the controlled value reached the document, so the offsets match it.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- draws the prompt coach's marks in the Tiptap document and measures them before paint
+  useLayoutEffect(() => {
+    if (!editor || !coachMarks) return;
+    const map = serializeEditorDoc(editor.state.doc);
+    if (map.value !== value) return;
+    const place = <Mark extends { start: number; end: number }>(mark: Mark): Mark => ({
+      ...mark,
+      start: flatToPm(map, markdownToFlat(map, mark.start)),
+      end: flatToPm(map, markdownToFlat(map, mark.end)),
+    });
+    const offer = coachMarks.offer && place(coachMarks.offer);
+    const kept = coachMarks.kept && place(coachMarks.kept);
+    const { view } = editor;
+    const height = view.dom.scrollHeight;
+    if (!drawCoachMarks(view, { offer, kept }) || offer?.ghost == null) return;
+    // The composer grows upwards, so a taller editor would move the words that are being read.
+    const fits = view.dom.scrollHeight <= height;
+    if (!fits) drawCoachMarks(view, { offer: { ...offer, ghost: null }, kept });
+    onCoachGhostFit?.(fits);
+  }, [coachMarks, editor, onCoachGhostFit, value]);
 
   // KeepAlive threads stay mounted out of sight; save and close any open citation comment before
   // another thread takes the viewport so its portal popover does not float over the active thread.
