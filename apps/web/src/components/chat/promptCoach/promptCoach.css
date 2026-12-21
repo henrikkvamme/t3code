@@ -1,21 +1,24 @@
 /* ProseMirror draws these parts, so they cannot carry utility classes from a component. */
-.coach-target {
+
+/* The words Tab removes, and the words it adds, in the colours of T3's diffs. */
+.coach-replaced {
   border-radius: 3px;
-  background-color: color-mix(in oklab, var(--primary) 14%, transparent);
-  box-shadow: 0 0 0 2px color-mix(in oklab, var(--primary) 14%, transparent);
+  background-color: color-mix(in oklab, var(--diff-deletion) 16%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in oklab, var(--diff-deletion) 16%, transparent);
+  color: var(--diff-deletion-foreground);
+  text-decoration: line-through;
 }
 
-.coach-replaced {
-  background-color: transparent;
-  box-shadow: none;
-  color: var(--color-muted-foreground);
-  text-decoration: line-through;
-  text-decoration-color: color-mix(in oklab, currentColor 55%, transparent);
+.coach-added {
+  border-radius: 3px;
+  background-color: color-mix(in oklab, var(--diff-addition) 16%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in oklab, var(--diff-addition) 16%, transparent);
+  box-decoration-break: clone;
+  color: var(--diff-addition-foreground);
 }
 
 .coach-insert {
   position: relative;
-  box-shadow: none;
 }
 
 /* Out of the flow, so the words around the place do not move. */
@@ -26,17 +29,16 @@
   inset-inline-start: -1px;
   width: 2px;
   border-radius: 1px;
-  background-color: var(--primary);
+  background-color: var(--diff-addition);
 }
 
 .coach-ghost {
-  color: var(--color-placeholder);
   pointer-events: none;
   user-select: none;
 }
 
 .coach-replaced + .coach-ghost {
-  margin-inline-start: 0.4em;
+  margin-inline-start: 0.5em;
 }
 
 .coach-ghost kbd {
@@ -46,6 +48,7 @@
   border: 1px solid color-mix(in oklab, var(--foreground) 16%, transparent);
   border-bottom-width: 2px;
   border-radius: 4px;
+  color: var(--color-muted-foreground);
   font-family: var(--font-sans);
   font-size: 0.72em;
   font-weight: 500;
@@ -98,7 +101,7 @@
     animation: coach-wave 900ms 120ms ease-out;
   }
 
-  .coach-ghost:not(.coach-ghost-still) > * {
+  .coach-ghost:not(.coach-ghost-still) :is(.coach-added > *, kbd) {
     animation: coach-word-in 220ms calc(var(--coach-word) * 18ms) ease-out backwards;
   }
 
@@ -107,7 +110,7 @@
       backwards;
   }
 
-  .coach-target:not(.coach-replaced, .coach-insert) {
+  .coach-replaced {
     animation: coach-target-in 220ms ease-out backwards;
   }
 }
@@ -119,15 +122,11 @@
   }
 }
 
-/* The grey words take ink: blue first, then the colour of the text around them. */
+/* The green words become part of the draft. */
 @keyframes coach-word-kept {
   from {
-    color: var(--color-placeholder);
-    background-color: transparent;
-  }
-  22% {
-    color: var(--primary);
-    background-color: color-mix(in oklab, var(--primary) 16%, transparent);
+    color: var(--diff-addition-foreground);
+    background-color: color-mix(in oklab, var(--diff-addition) 16%, transparent);
   }
 }
 
@@ -135,6 +134,7 @@
   from {
     background-color: transparent;
     box-shadow: none;
+    color: inherit;
   }
 }
 

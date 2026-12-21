@@ -3,9 +3,9 @@ import {
   applyEdit,
   type CoachEdit,
   firstWord,
+  followEdit,
   isWorthAsking,
   type PlacedEdit,
-  placeEdit,
   questionRange,
 } from "./coachEdit";
 
@@ -14,13 +14,15 @@ export const COACH_SKILL = "poteto-mode";
 const SKILL_KIND = "POTETO";
 /** Long enough to be a pause between thoughts, not between words. */
 const PAUSE_MS = 420;
-/** After this many edits a draft is left alone. */
-const MAX_OFFERS = 4;
+/** After this many times Escape a draft is left alone. */
+const MAX_DECLINED = 3;
 
 export interface CoachOffer {
   readonly id: string;
   readonly edit: CoachEdit;
   readonly placed: PlacedEdit;
+  /** The draft it is placed in. */
+  readonly draft: string;
   /** Position among the edits of this answer, from 1. */
   readonly step: number;
   readonly steps: number;
@@ -48,9 +50,19 @@ export interface AcceptedEdit {
   readonly selection: { readonly start: number; readonly end: number } | null;
 }
 
+/** What the coach said about one draft. */
+interface Answer {
+  readonly id: string;
+  readonly edits: readonly CoachEdit[];
+  readonly skill: boolean;
+}
+
 const editKey = (edit: CoachEdit) => `${edit.kind}\u0000${edit.find}`;
 
-/** Follows one composer: asks when typing pauses, and holds what is on offer. */
+/**
+ * Follows one composer: asks when typing pauses, and holds what is on offer. An offer stays while
+ * its edit still fits the draft, and comes back when the draft does.
+ */
 export function createCoachStore(client: CoachClient, newId: () => string) {
   let snapshot = IDLE;
   const listeners = new Set<() => void>();
@@ -59,11 +71,15 @@ export function createCoachStore(client: CoachClient, newId: () => string) {
   let enabled = false;
   let request: { id: string; controller: AbortController } | null = null;
   let timer: ReturnType<typeof setTimeout> | undefined;
-  /** Edits of the current answer that wait behind the one on offer. */
-  let waiting: CoachEdit[] = [];
-  let step = 1;
-  let offers = 0;
-  let settled = new Set<string>();
+  let answer: Answer | null = null;
+  /** Edits of the current answer that were accepted or turned down. */
+  let done = 0;
+  /** The edit last shown and the draft it was placed in, to follow typing through its words. */
+  let origin: { readonly edit: CoachEdit; readonly draft: string } | null = null;
+  /** Complete answers by draft, so going back to a draft shows its offer at once. */
+  let answers = new Map<string, Answer>();
+  let declined = new Set<string>();
+  let accepted = new Map<string, string>();
 
   const set = (next: Partial<CoachSnapshot>) => {
     snapshot = { ...snapshot, ...next };
@@ -74,64 +90,98 @@ export function createCoachStore(client: CoachClient, newId: () => string) {
     clearTimeout(timer);
     request?.controller.abort();
     request = null;
-    waiting = [];
   };
 
   const reset = () => {
     stopAsking();
-    offers = 0;
-    settled = new Set();
+    answer = null;
+    done = 0;
+    origin = null;
+    answers = new Map();
+    declined = new Set();
+    accepted = new Map();
     if (snapshot !== IDLE) {
       snapshot = IDLE;
       for (const listener of listeners) listener();
     }
   };
 
-  /** Puts the next edit that still fits the draft on offer. */
-  const offerNext = (id: string) => {
-    while (waiting.length > 0) {
-      const edit = waiting.shift()!;
-      const placed = settled.has(editKey(edit)) ? null : placeEdit(draft, edit);
-      if (!placed) continue;
-      offers += 1;
-      set({ offer: { id, edit, placed, step, steps: step + waiting.length } });
-      return;
+  /** Turned down, or accepted and still in the draft. An accept that was undone is open again. */
+  const isSettled = (edit: CoachEdit) => {
+    const key = editKey(edit);
+    const words = accepted.get(key);
+    return declined.has(key) || (words !== undefined && draft.includes(words));
+  };
+
+  /** The first edit of the answer that is open and fits the draft. */
+  const findOffer = (): CoachOffer | null => {
+    if (!answer || !isWorthAsking(draft)) return null;
+    const open = answer.edits.filter((edit) => !isSettled(edit));
+    for (const edit of open) {
+      const followed = followEdit(draft, edit, origin?.edit === edit ? origin.draft : draft);
+      if (!followed) continue;
+      origin = { edit, draft: followed.origin };
+      const { placed } = followed;
+      return { id: answer.id, edit, placed, draft, step: done + 1, steps: done + open.length };
     }
-    set({ offer: null });
+    return null;
+  };
+
+  const report = (offer: CoachOffer, outcome: string) =>
+    client.outcome(offer.id, offer.edit, outcome);
+
+  const take = (next: Answer) => {
+    const { offer } = snapshot;
+    if (next.id !== answer?.id) done = 0;
+    // The same change in other words would only move what is being read.
+    const edits = next.edits.map((edit) =>
+      offer && edit.find !== "" && editKey(edit) === editKey(offer.edit) ? offer.edit : edit,
+    );
+    answer = { ...next, edits };
+    const taken = findOffer();
+    if (offer && taken?.edit !== offer.edit) report(offer, "typed on");
+    set({ offer: taken });
+  };
+
+  const showSkill = (wanted: boolean) => {
+    if (wanted && snapshot.skill === "none") set({ skill: "on" });
+    if (!wanted && snapshot.skill === "on") set({ skill: "none" });
   };
 
   const ask = async (earlier: CoachInput["earlier"]) => {
     const current = { id: newId(), controller: new AbortController() };
+    const asked = draft;
     request = current;
-    step = 1;
-    let skill = false;
+    let next: Answer = { id: current.id, edits: [], skill: false };
     try {
       await client.suggest(
-        { id: current.id, draft, earlier: earlier() },
+        { id: current.id, draft: asked, earlier: earlier() },
         current.controller.signal,
         (edit) => {
           if (request !== current) return;
           if (edit.kind === SKILL_KIND) {
-            skill = true;
-            if (snapshot.skill === "none") set({ skill: "on" });
+            next = { ...next, skill: true };
+            showSkill(true);
             return;
           }
-          waiting.push(edit);
-          if (!snapshot.offer) offerNext(current.id);
-          else set({ offer: { ...snapshot.offer, steps: step + waiting.length } });
+          next = { ...next, edits: [...next.edits, edit] };
+          take(next);
         },
       );
-      if (request === current && !skill && snapshot.skill === "on") set({ skill: "none" });
+      if (request !== current) return;
+      request = null;
+      answers.set(asked, answer?.id === next.id ? answer : next);
+      showSkill(next.skill);
+      if (next.edits.length === 0) take(next);
     } catch {
       // Unreachable or cancelled. The composer works the same without a suggestion.
     }
   };
 
-  const settle = (outcome: string) => {
-    const { offer } = snapshot;
-    if (!offer) return;
-    settled.add(editKey(offer.edit));
-    client.outcome(offer.id, offer.edit, outcome);
+  /** Accept and Escape answer what is shown, so a newer question about the draft can stop. */
+  const stopNewerQuestion = () => {
+    clearTimeout(timer);
+    if (request && request.id !== answer?.id) stopAsking();
   };
 
   /** The change to make in the composer, or null when nothing fits `current`. */
@@ -139,21 +189,26 @@ export function createCoachStore(client: CoachClient, newId: () => string) {
     const { offer } = snapshot;
     if (!offer || !enabled || current !== draft) return null;
     const { placed, edit } = offer;
-    settle("accepted");
+    report(offer, "accepted");
+    stopNewerQuestion();
     draft = applyEdit(draft, placed);
     const question = questionRange(placed.text);
+    // The answer replaces the question, so the words to look for later are not known.
+    accepted.set(editKey(edit), question ? "" : edit.put.trim());
+    done += 1;
     const selection = question && {
       start: placed.start + question.start,
       end: placed.start + question.end,
     };
     // The answer to a question changes the draft, so the edits behind it are out of date.
-    if (question) stopAsking();
-    step += 1;
+    if (question) {
+      stopAsking();
+      answer = null;
+    }
     set({
-      offer: null,
+      offer: findOffer(),
       kept: { edit, start: placed.start, end: placed.start + placed.text.length },
     });
-    if (!question) offerNext(offer.id);
     return { placed, selection };
   };
 
@@ -175,43 +230,47 @@ export function createCoachStore(client: CoachClient, newId: () => string) {
         enabled = input.enabled;
         return;
       }
-      if (!input.enabled) {
-        enabled = false;
+      if (input.draft.trim() === "") {
+        if (snapshot.offer) report(snapshot.offer, "sent");
+        reset();
         draft = input.draft;
+        enabled = input.enabled;
+        return;
+      }
+      if (!input.enabled) {
+        // The draft is compared again when the coach is back, so text from a menu or a voice counts.
+        enabled = false;
         stopAsking();
         if (snapshot.offer || snapshot.kept) set({ offer: null, kept: null });
         return;
       }
+      const wasEnabled = enabled;
       enabled = true;
-      const previous = draft;
-      if (input.draft === previous) return;
-      draft = input.draft;
-
-      if (draft.trim() === "") {
-        settle("sent");
-        reset();
+      if (input.draft === draft) {
+        if (!wasEnabled) set({ offer: findOffer() });
         return;
       }
-      const { offer } = snapshot;
-      const typed = draft.startsWith(previous) ? draft.slice(previous.length) : "";
-      if (offer && typed && offer.placed.end === previous.length) {
-        const { start, end, text } = offer.placed;
-        // Typing the suggested words moves through them, like any ghost text.
-        if (start === end && text.startsWith(typed) && text !== typed) {
-          set({
-            offer: {
-              ...offer,
-              placed: { start: draft.length, end: draft.length, text: text.slice(typed.length) },
-            },
-          });
-          return;
-        }
-      }
-      settle("typed on");
+      draft = input.draft;
       stopAsking();
-      if (snapshot.offer || snapshot.kept) set({ offer: null, kept: null });
-      if (offers < MAX_OFFERS && isWorthAsking(draft)) {
+      const known = answers.get(draft);
+      if (known && known.edits.length > 0) {
+        origin = null;
+        answer = known;
+        done = 0;
+        showSkill(known.skill);
+      }
+      const offer = findOffer();
+      if (offer || snapshot.offer || snapshot.kept) set({ offer, kept: null });
+      const isFollowing = offer !== null && origin?.draft !== draft;
+      if (isFollowing || declined.size >= MAX_DECLINED || !isWorthAsking(draft)) return;
+      if (!known) {
         timer = setTimeout(() => void ask(input.earlier), PAUSE_MS);
+      } else if (known.edits.length === 0) {
+        // Only a pause here drops the offer; deleting often passes through such a draft.
+        timer = setTimeout(() => {
+          take(known);
+          showSkill(known.skill);
+        }, PAUSE_MS);
       }
     },
 
@@ -225,13 +284,9 @@ export function createCoachStore(client: CoachClient, newId: () => string) {
       const word = firstWord(placed.text);
       if (word === placed.text) return accept(current);
       const step = { ...placed, text: word };
+      stopNewerQuestion();
       draft = applyEdit(draft, step);
-      set({
-        offer: {
-          ...offer,
-          placed: { start: draft.length, end: draft.length, text: placed.text.slice(word.length) },
-        },
-      });
+      set({ offer: findOffer() });
       return { placed: step, selection: null };
     },
 
@@ -242,10 +297,11 @@ export function createCoachStore(client: CoachClient, newId: () => string) {
         if (kept) set({ kept: null });
         return kept !== null;
       }
-      settle("dismissed");
-      step += 1;
-      set({ kept: null });
-      offerNext(offer.id);
+      report(offer, "dismissed");
+      stopNewerQuestion();
+      declined.add(editKey(offer.edit));
+      done += 1;
+      set({ offer: findOffer(), kept: null });
       return true;
     },
 

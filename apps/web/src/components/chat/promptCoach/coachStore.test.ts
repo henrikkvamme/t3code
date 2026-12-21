@@ -60,19 +60,20 @@ describe("coach store", () => {
   beforeEach(() => void vi.useFakeTimers());
   afterEach(() => void vi.useRealTimers());
 
-  const setup = (answer: readonly CoachEdit[]) => {
+  const setup = (answer: readonly CoachEdit[] | ((draft: string) => readonly CoachEdit[])) => {
     const asked: string[] = [];
     const signals: AbortSignal[] = [];
     const outcomes: string[] = [];
+    let id = 0;
     const client: CoachClient = {
       suggest: async ({ draft }, signal, onEdit) => {
         asked.push(draft);
         signals.push(signal);
-        for (const next of answer) onEdit(next);
+        for (const next of typeof answer === "function" ? answer(draft) : answer) onEdit(next);
       },
       outcome: (_id, { put }, outcome) => void outcomes.push(`${outcome}: ${put}`),
     };
-    const store = createCoachStore(client, () => "id");
+    const store = createCoachStore(client, () => `id${(id += 1)}`);
     const type = (draft: string, enabled = true) =>
       store.update({ draftKey: "a", draft, enabled, earlier: () => [] });
     type("");
@@ -141,14 +142,98 @@ describe("coach store", () => {
     expect(store.getSnapshot().offer?.placed.text).toBe("e first.");
   });
 
-  it("cancels the request and hides the offer when typing goes on", async () => {
-    const { store, type, signals, outcomes } = setup([edit("", "show me first.")]);
+  it("goes back through added text when it is deleted", async () => {
+    const { store, type, asked } = setup([edit("", "show me first.")]);
     type("clean up the old files");
     await vi.advanceTimersByTimeAsync(600);
-    type("clean up the old files and");
-    expect(signals[0]?.aborted).toBe(true);
+    type("clean up the old files. sh");
+    expect(store.getSnapshot().offer?.placed.text).toBe("ow me first.");
+    type("clean up the old files. s");
+    expect(store.getSnapshot().offer?.placed.text).toBe("how me first.");
+    type("clean up the old files");
+    expect(store.getSnapshot().offer?.placed.text).toBe(". show me first.");
+    await vi.advanceTimersByTimeAsync(600);
+    expect(asked).toHaveLength(1);
+  });
+
+  it("keeps the offer while typing goes on after it", async () => {
+    const { store, type, outcomes } = setup([edit("reliable", "safe to run twice")]);
+    type("make the import reliable");
+    await vi.advanceTimersByTimeAsync(600);
+    type("make the import reliable and nice");
+    const { offer } = store.getSnapshot();
+    expect(offer?.placed).toEqual({ start: 16, end: 24, text: "safe to run twice" });
+    await vi.advanceTimersByTimeAsync(600);
+    expect(store.getSnapshot().offer?.edit).toBe(offer?.edit);
+    expect(outcomes).toEqual([]);
+  });
+
+  it("brings the offer back when the draft comes back", async () => {
+    const { store, type, asked } = setup((draft) =>
+      draft.endsWith("reliable") ? [edit("reliable", "safe to run twice")] : [],
+    );
+    type("make the import reliable");
+    await vi.advanceTimersByTimeAsync(600);
+    type("make the import reliablex");
     expect(store.getSnapshot().offer).toBeNull();
-    expect(outcomes).toEqual(["typed on: show me first."]);
+    type("make the import reliable");
+    expect(store.getSnapshot().offer?.placed.text).toBe("safe to run twice");
+    type("make the import reliabl");
+    await vi.advanceTimersByTimeAsync(600);
+    expect(store.getSnapshot().offer).toBeNull();
+    type("make the import reliable");
+    expect(store.getSnapshot().offer?.placed.text).toBe("safe to run twice");
+    expect(asked).toEqual(["make the import reliable", "make the import reliabl"]);
+    // The words typed by hand go through the offer, also past a draft that had none.
+    type("make the import reliabl");
+    type("make the import ");
+    expect(store.getSnapshot().offer?.placed.text).toBe("safe to run twice");
+    type("make the import safe");
+    expect(store.getSnapshot().offer?.placed.text).toBe(" to run twice");
+  });
+
+  it("offers an accepted edit again after an undo, but not one turned down", async () => {
+    const { store, type } = setup([edit("reliable", "safe to run twice")]);
+    type("make the import reliable");
+    await vi.advanceTimersByTimeAsync(600);
+    store.accept("make the import reliable");
+    type("make the import safe to run twice");
+    type("make the import reliable");
+    expect(store.getSnapshot().offer).not.toBeNull();
+    store.dismiss();
+    type("make the import reliabl");
+    type("make the import reliable");
+    await vi.advanceTimersByTimeAsync(600);
+    expect(store.getSnapshot().offer).toBeNull();
+  });
+
+  it("drops the offer when the new answer does not have it", async () => {
+    const { store, type, outcomes } = setup((draft) =>
+      draft.includes("first") ? [] : [edit("", "show me the list.")],
+    );
+    type("clean up the old files");
+    await vi.advanceTimersByTimeAsync(600);
+    type("clean up the old files but ask me first");
+    expect(store.getSnapshot().offer).not.toBeNull();
+    await vi.advanceTimersByTimeAsync(600);
+    expect(store.getSnapshot().offer).toBeNull();
+    expect(outcomes).toEqual(["typed on: show me the list."]);
+  });
+
+  it("does not repeat the start of an edit that was typed in other words", async () => {
+    const { store, type } = setup([edit("", "show me first.")]);
+    type("clean up the old files");
+    await vi.advanceTimersByTimeAsync(600);
+    type("clean up the old files. show the list");
+    expect(store.getSnapshot().offer).toBeNull();
+  });
+
+  it("asks about text that came in while the coach was off", async () => {
+    const { type, asked } = setup([]);
+    type("make the site faster by voice", false);
+    type("make the site faster by voice");
+    await vi.advanceTimersByTimeAsync(600);
+    expect(asked).toHaveLength(1);
   });
 
   it("keeps the skill off after it was turned off", async () => {

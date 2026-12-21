@@ -34,6 +34,8 @@ export interface CoachNote {
 
 export interface PromptCoach {
   readonly marks: CoachMarks | undefined;
+  /** The new words on offer, wherever they are shown. */
+  readonly words: string | null;
   /** New words to show beside the draft, because they do not fit in it. */
   readonly aside: PlacedEdit | null;
   readonly note: CoachNote | null;
@@ -84,9 +86,13 @@ export function usePromptCoach(input: {
     return () => clearTimeout(timer);
   }, [kept]);
 
-  const [tight, setTight] = useState<PlacedEdit | null>(null);
+  /** Its words do not fit in the draft. They stay beside it, so typing does not move them. */
+  const [tight, setTight] = useState<CoachEdit | null>(null);
   const placed = offer?.placed ?? null;
-  const isInline = placed !== null && placed !== tight && placed.end === draft.length;
+  const isInline =
+    offer !== null && offer.edit !== tight && offer.placed.end === offer.draft.length;
+  // A change reaches the store after this render. Until then the marks move with the text.
+  const isBehind = offer !== null && offer.draft !== draft;
   const steps = { step: offer?.step ?? 1, steps: offer?.steps ?? 1 };
   const showsKept = kept !== null && (offer === null || readKept !== kept);
   const offersSkill =
@@ -94,23 +100,25 @@ export function usePromptCoach(input: {
   const shownSkill = offersSkill ? skill : "none";
 
   return {
-    marks: isCoachConfigured
-      ? {
-          offer: placed && {
-            start: placed.start,
-            end: placed.end,
-            ghost: isInline ? placed.text : null,
-          },
-          kept: kept && { start: kept.start, end: kept.end },
-        }
-      : undefined,
+    marks:
+      isCoachConfigured && !isBehind
+        ? {
+            offer: placed && {
+              start: placed.start,
+              end: placed.end,
+              ghost: isInline ? placed.text : null,
+            },
+            kept: kept && { start: kept.start, end: kept.end },
+          }
+        : undefined,
+    words: placed?.text ?? null,
     aside: isInline ? null : placed,
     note: showsKept
       ? { edit: kept.edit, accepted: true, ...steps }
       : offer && { edit: offer.edit, accepted: false, ...steps },
     skill: shownSkill,
     onGhostFit: (fits) => {
-      if (!fits) setTight(placed);
+      if (!fits && offer) setTight(offer.edit);
     },
     toggleSkill: store.toggleSkill,
     accept: store.accept,

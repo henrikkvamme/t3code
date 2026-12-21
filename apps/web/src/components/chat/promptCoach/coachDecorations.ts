@@ -17,8 +17,10 @@ export interface CoachMarks {
 }
 
 interface DrawnMarks extends CoachMarks {
-  /** Typing moved through the ghost, so its words are already on screen. */
+  /** Typing or deleting moved through the ghost, so its words are already on screen. */
   readonly still?: boolean;
+  /** The text changed after these were drawn, so their positions are out of date. */
+  readonly isMoved?: boolean;
 }
 
 interface CoachPluginState {
@@ -38,16 +40,21 @@ function ghostElement(view: EditorView, text: string, still: boolean) {
   const root = ownerDocument.createElement("span");
   root.className = still ? "coach-ghost coach-ghost-still" : "coach-ghost";
   root.setAttribute("aria-hidden", "true");
+  // The space before the first word stays outside the colour.
+  root.append(/^\s*/.exec(text)?.[0] ?? "");
+  const added = ownerDocument.createElement("span");
+  added.className = "coach-added";
+  root.append(added);
   let index = 0;
-  for (const part of text.split(/(\s+)/)) {
+  for (const part of text.trim().split(/(\s+)/)) {
     if (part.trim() === "") {
-      root.append(part);
+      added.append(part);
       continue;
     }
     const word = ownerDocument.createElement("span");
     word.style.cssText = wordDelay(index);
     word.textContent = part;
-    root.append(word);
+    added.append(word);
     index += 1;
   }
   const key = ownerDocument.createElement("kbd");
@@ -83,17 +90,20 @@ function decorate(doc: ProseMirrorNode, marks: DrawnMarks): CoachPluginState {
   if (offer) {
     const { start, end, ghost } = offer;
     if (end > start) {
-      drawn.push(
-        Decoration.inline(start, end, {
-          class: ghost === null ? "coach-target" : "coach-target coach-replaced",
-        }),
-      );
+      drawn.push(Decoration.inline(start, end, { class: "coach-target coach-replaced" }));
     } else if (ghost === null) {
       drawn.push(Decoration.widget(start, insertionElement, { side: 1, key: "coach-insert" }));
     }
     if (ghost !== null) {
+      // The editor can build the element again while typing goes on. Its words fade in once.
+      let isStill = marks.still === true;
+      const build = (view: EditorView) => {
+        const element = ghostElement(view, ghost, isStill);
+        isStill = true;
+        return element;
+      };
       drawn.push(
-        Decoration.widget(end, (view) => ghostElement(view, ghost, marks.still === true), {
+        Decoration.widget(end, build, {
           side: 1,
           key: `coach-ghost:${ghost}`,
           ignoreSelection: true,
@@ -120,12 +130,12 @@ export const PromptCoachExtension = Extension.create({
         state: {
           init: () => EMPTY,
           apply(tr, current) {
-            const next = tr.getMeta(coachKey) as CoachMarks | undefined;
+            const next = tr.getMeta(coachKey) as DrawnMarks | undefined;
             if (next) return decorate(tr.doc, next);
             if (!tr.docChanged || current.marks === NO_MARKS) return current;
             // Typing the suggested words moves through them in the same frame.
-            const { offer } = current.marks;
-            if (offer?.ghost && offer.start === offer.end) {
+            const { offer, isMoved } = current.marks;
+            if (!isMoved && offer?.ghost && offer.start === offer.end) {
               const caret = tr.mapping.map(offer.end, 1);
               const typed = tr.doc.textBetween(offer.end, caret);
               if (typed && typed !== offer.ghost && offer.ghost.startsWith(typed)) {
@@ -137,7 +147,11 @@ export const PromptCoachExtension = Extension.create({
                 });
               }
             }
-            return EMPTY;
+            // The rest moves along. The coach draws again when it has read the new draft.
+            return {
+              marks: { ...current.marks, isMoved: true },
+              decorations: current.decorations.map(tr.mapping, tr.doc),
+            };
           },
         },
         props: { decorations: (state) => coachKey.getState(state)?.decorations },
@@ -149,7 +163,23 @@ export const PromptCoachExtension = Extension.create({
 /** Draws the marks, given in document positions. Returns false when nothing changed. */
 export function drawCoachMarks(view: EditorView, marks: CoachMarks): boolean {
   const current = coachKey.getState(view.state);
-  if (!current || sameMarks(current.marks, marks)) return false;
-  view.dispatch(view.state.tr.setMeta(coachKey, marks).setMeta("addToHistory", false));
+  if (!current || (!current.marks.isMoved && sameMarks(current.marks, marks))) return false;
+  const before = current.marks.offer?.ghost;
+  const ghost = marks.offer?.ghost;
+  const still = Boolean(before && ghost && (before.endsWith(ghost) || ghost.endsWith(before)));
+  const drawn: DrawnMarks = { ...marks, still };
+  view.dispatch(view.state.tr.setMeta(coachKey, drawn).setMeta("addToHistory", false));
   return true;
+}
+
+/** True when the suggested words do not make the editor taller. */
+export function coachGhostFits(view: EditorView): boolean {
+  const ghost = view.dom.querySelector<HTMLElement>(".coach-ghost");
+  if (!ghost) return true;
+  const height = view.dom.scrollHeight;
+  // Out of the flow rather than hidden, which would start its animation again.
+  ghost.style.position = "fixed";
+  const without = view.dom.scrollHeight;
+  ghost.style.position = "";
+  return height <= without;
 }
