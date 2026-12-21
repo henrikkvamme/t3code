@@ -169,7 +169,7 @@ function Example({ before, after }: CoachPrinciple["example"]) {
   return (
     <p className="rounded-md bg-foreground/4 px-2.5 py-2 text-muted-foreground text-xs leading-relaxed">
       {after.slice(0, same)}
-      <span className="rounded-sm bg-primary/14 box-decoration-clone px-0.5 py-px text-foreground">
+      <span className="rounded-sm bg-diff-addition/16 box-decoration-clone px-0.5 py-px text-diff-addition-foreground">
         {after.slice(same, after.length - tail)}
       </span>
       {after.slice(after.length - tail)}
@@ -294,13 +294,9 @@ function NoteCard(props: {
   );
 }
 
-function SkillChip(props: {
-  readonly skill: PromptCoach["skill"];
-  readonly principle: CoachPrinciple | undefined;
-  readonly onToggle: () => void;
-}) {
+function SkillChip(props: { readonly skill: PromptCoach["skill"]; readonly onToggle: () => void }) {
   const gt = useGT();
-  const { skill, principle, onToggle } = props;
+  const { skill, onToggle } = props;
   if (skill === "none") return null;
   const isOn = skill === "on";
   return (
@@ -336,16 +332,19 @@ function SkillChip(props: {
           </button>
         }
       />
-      {principle ? (
-        <TooltipPopup side="top" align="end">
-          <span className="block py-1">
-            <span className="block font-medium">{principle.title}</span>
-            <span className="mt-1 block text-muted-foreground leading-relaxed">
-              {principle.lesson}
-            </span>
+      <TooltipPopup side="top" align="end">
+        <span className="block py-1">
+          <span className="block font-medium">
+            {isOn ? gt`Sends with the poteto-mode skill` : gt`Sends without the poteto-mode skill`}
           </span>
-        </TooltipPopup>
-      ) : null}
+          <span className="mt-1 block text-muted-foreground leading-relaxed">
+            {gt`For real work: the agent restates your goal, keeps the change small and checks that it works.`}
+          </span>
+          <span className="mt-1 block text-muted-foreground leading-relaxed">
+            {isOn ? gt`Click to send without it.` : gt`Click to send with it.`}
+          </span>
+        </span>
+      </TooltipPopup>
     </Tooltip>
   );
 }
@@ -361,25 +360,24 @@ export function PromptCoachLayer(props: {
 }) {
   const gt = useGT();
   const { coach, surfaceRef, onAccept } = props;
-  const { note, aside, skill } = coach;
+  const { note, words, aside, skill } = coach;
   const portalContainer = usePortalContainer();
   const isHidden = use(HiddenThreadContext);
   const [card, setCard] = useState<HTMLElement | null>(null);
   const [asideElement, setAsideElement] = useState<HTMLElement | null>(null);
-  const principles = usePrinciples(isCoachConfigured && (note !== null || skill !== "none"));
+  const principles = usePrinciples(isCoachConfigured && note !== null);
   const layout = useCoachLayout(surfaceRef, card, aside && asideElement, note);
   const shownNote = useLast(note);
   const shownAside = useLast(aside);
   if (!isCoachConfigured || isHidden) return null;
 
-  const suggestion = coach.marks?.offer?.ghost ?? aside?.text;
   const isOpen = note !== null && layout !== null;
   const isAsideOpen = aside !== null && layout !== null;
   return (
     <>
-      <SkillChip skill={skill} principle={principles?.get("POTETO")} onToggle={coach.toggleSkill} />
+      <SkillChip skill={skill} onToggle={coach.toggleSkill} />
       <div role="status" aria-atomic="true" className="sr-only">
-        {suggestion ? gt`Suggestion: ${{ words: newWords(suggestion) }} Press Tab to accept.` : ""}
+        {words ? gt`Suggestion: ${{ words: newWords(words) }} Press Tab to accept.` : ""}
       </div>
       {createPortal(
         <>
@@ -425,7 +423,11 @@ export function PromptCoachLayer(props: {
                 !isAsideOpen && "pointer-events-none translate-y-1 opacity-0",
               )}
             >
-              <span className="min-w-0 wrap-break-word">{newWords(shownAside.text)}</span>
+              <span className="min-w-0 wrap-break-word">
+                <span className="rounded-sm bg-diff-addition/16 box-decoration-clone px-1 py-0.5 text-diff-addition-foreground">
+                  {newWords(shownAside.text)}
+                </span>
+              </span>
               <Kbd variant="outline" className="shrink-0">
                 Tab
               </Kbd>

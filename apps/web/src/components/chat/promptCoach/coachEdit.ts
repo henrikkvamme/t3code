@@ -40,6 +40,7 @@ export function placeEdit(draft: string, edit: CoachEdit): PlacedEdit | null {
   let start = draft.indexOf(edit.find);
   if (start < 0 || draft.includes(edit.find, start + 1)) return null;
   let end = start + edit.find.length;
+  if (!(isWordEdge(draft, start) && isWordEdge(draft, end))) return null;
   let text = edit.put;
 
   let same = 0;
@@ -65,6 +66,30 @@ export function placeEdit(draft: string, edit: CoachEdit): PlacedEdit | null {
 
 export const applyEdit = (draft: string, { start, end, text }: PlacedEdit) =>
   draft.slice(0, start) + text + draft.slice(end);
+
+/**
+ * Places an edit in a draft that changed since `origin`, where it was placed before. Typing the
+ * words of an edit at the end moves through them, and deleting goes back through them.
+ */
+export function followEdit(
+  draft: string,
+  edit: CoachEdit,
+  origin: string,
+): { readonly placed: PlacedEdit; readonly origin: string } | null {
+  const first = draft === origin ? null : placeEdit(origin, edit);
+  if (first?.end === origin.length) {
+    const target = applyEdit(origin, first);
+    const at = draft.length;
+    if (at >= first.start && at < target.length && target.startsWith(draft)) {
+      return { placed: { start: at, end: at, text: target.slice(at) }, origin };
+    }
+    // Words of one's own in place of the rest: adding the whole edit again would repeat the start.
+    const ownFrom = target.length - edit.put.length;
+    if (edit.find === "" && draft.startsWith(target.slice(0, ownFrom + 1))) return null;
+  }
+  const placed = placeEdit(draft, edit);
+  return placed && { placed, origin: draft };
+}
 
 /** The bracketed question in accepted text, so the answer can be typed over it. */
 export function questionRange(text: string): { start: number; end: number } | null {

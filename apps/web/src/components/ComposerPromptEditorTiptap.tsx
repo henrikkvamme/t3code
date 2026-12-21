@@ -199,6 +199,7 @@ import type { ComposerDraftContextRecords } from "./composerContextPresentation"
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 import {
   type CoachMarks,
+  coachGhostFits,
   drawCoachMarks,
   PromptCoachExtension,
 } from "./chat/promptCoach/coachDecorations";
@@ -2535,10 +2536,9 @@ function ComposerPromptEditorTiptapInner(
     const offer = coachMarks.offer && place(coachMarks.offer);
     const kept = coachMarks.kept && place(coachMarks.kept);
     const { view } = editor;
-    const height = view.dom.scrollHeight;
     if (!drawCoachMarks(view, { offer, kept }) || offer?.ghost == null) return;
     // The composer grows upwards, so a taller editor would move the words that are being read.
-    const fits = view.dom.scrollHeight <= height;
+    const fits = coachGhostFits(view);
     if (!fits) drawCoachMarks(view, { offer: { ...offer, ghost: null }, kept });
     onCoachGhostFit?.(fits);
   }, [coachMarks, editor, onCoachGhostFit, value]);

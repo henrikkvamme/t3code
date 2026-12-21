@@ -69,6 +69,11 @@ function setup(prompt: string, composerRichTextEnabled: boolean) {
     submitComposer,
     promptSuggestion: null,
     dismissPromptSuggestion: vi.fn(),
+    coach: {
+      accept: vi.fn(() => false),
+      acceptWord: vi.fn(() => false),
+      dismiss: vi.fn(() => false),
+    },
   };
   return {
     input,
