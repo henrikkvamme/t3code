@@ -26,6 +26,14 @@ describe("placeEdit", () => {
     expect(place("make a logo\n", edit("", "show me three."))?.result).toBe(
       "make a logo\nshow me three.",
     );
+    expect(place("like https://a.no/b/", edit("", "show me three."))?.result).toBe(
+      "like https://a.no/b/ show me three.",
+    );
+    expect(place("find a monitor ", edit("", "[budget?]"))).toMatchObject({
+      start: 15,
+      end: 15,
+      text: "[budget?]",
+    });
   });
 
   it("keeps the words that do not change out of the edit", () => {

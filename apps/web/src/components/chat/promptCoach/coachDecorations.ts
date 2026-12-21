@@ -89,10 +89,11 @@ function decorate(doc: ProseMirrorNode, marks: DrawnMarks): CoachPluginState {
   }
   if (offer) {
     const { start, end, ghost } = offer;
-    if (end > start) {
+    // A space that gives way to a full stop is not worth marking.
+    if (doc.textBetween(start, end).trim() !== "") {
       drawn.push(Decoration.inline(start, end, { class: "coach-target coach-replaced" }));
     } else if (ghost === null) {
-      drawn.push(Decoration.widget(start, insertionElement, { side: 1, key: "coach-insert" }));
+      drawn.push(Decoration.widget(end, insertionElement, { side: 1, key: "coach-insert" }));
     }
     if (ghost !== null) {
       // The editor can build the element again while typing goes on. Its words fade in once.
