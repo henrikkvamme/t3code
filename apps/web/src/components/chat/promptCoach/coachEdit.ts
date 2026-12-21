@@ -23,7 +23,9 @@ function placeAtEnd(draft: string, put: string): PlacedEdit {
   if (draft.slice(words.length).includes("\n")) {
     return { start: draft.length, end: draft.length, text: put };
   }
-  const joiner = words === "" ? "" : /[.!?:,;…]$/.test(words) ? " " : ". ";
+  // A full stop would become part of a link, and a question to fill in is not a new sentence.
+  const needsNoStop = /[.!?:,;…]$|\bhttps?:\/\/\S+$/.test(words) || put.startsWith("[");
+  const joiner = words === "" ? "" : needsNoStop ? " " : ". ";
   if (draft.slice(words.length) === joiner) {
     return { start: draft.length, end: draft.length, text: put };
   }
