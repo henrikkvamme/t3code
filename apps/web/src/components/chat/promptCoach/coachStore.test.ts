@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 
 import type { CoachClient } from "./coachClient";
 import { applyEdit, type CoachEdit, isWorthAsking, placeEdit } from "./coachEdit";
-import { createCoachStore } from "./coachStore";
+import { createCoachStore, hasNoSkillYet } from "./coachStore";
 
 const edit = (find: string, put: string, kind = "DONE"): CoachEdit => ({
   kind,
@@ -68,7 +68,10 @@ describe("coach store", () => {
   beforeEach(() => void vi.useFakeTimers());
   afterEach(() => void vi.useRealTimers());
 
-  const setup = (answer: readonly CoachEdit[] | ((draft: string) => readonly CoachEdit[])) => {
+  const setup = (
+    answer: readonly CoachEdit[] | ((draft: string) => readonly CoachEdit[]),
+    wantsSkill = true,
+  ) => {
     const asked: string[] = [];
     const signals: AbortSignal[] = [];
     const outcomes: string[] = [];
@@ -83,7 +86,13 @@ describe("coach store", () => {
     };
     const store = createCoachStore(client, () => `id${(id += 1)}`);
     const type = (draft: string, enabled = true) =>
-      store.update({ draftKey: "a", draft, enabled, earlier: () => [] });
+      store.update({
+        draftKey: "a",
+        draft,
+        enabled,
+        earlier: () => [],
+        wantsSkill: () => wantsSkill,
+      });
     type("");
     return { store, type, asked, signals, outcomes };
   };
@@ -242,6 +251,29 @@ describe("coach store", () => {
     type("make the site faster by voice");
     await vi.advanceTimersByTimeAsync(600);
     expect(asked).toHaveLength(1);
+  });
+
+  it("leaves the skill out where the thread has it, and still offers the edit", async () => {
+    const { store, type } = setup([edit("", "", "POTETO"), edit("", "show me first.")], false);
+    type("build the export page");
+    await vi.advanceTimersByTimeAsync(600);
+    expect(store.getSnapshot().skill).toBe("none");
+    expect(store.getSnapshot().offer?.edit.put).toBe("show me first.");
+  });
+
+  it("knows when a thread has the skill", () => {
+    const history = (prompts: readonly string[], isWhole = true) => ({
+      entries: prompts.map((prompt, index) => ({
+        id: `${index}`,
+        prompt,
+        mentions: { threadContexts: [], environmentContexts: [] },
+      })),
+      earlier: isWhole ? null : { cursor: "a", load: async () => {} },
+    });
+    expect(hasNoSkillYet(history([]))).toBe(true);
+    expect(hasNoSkillYet(history(["what is poteto-mode?"]))).toBe(true);
+    expect(hasNoSkillYet(history(["$poteto-mode build it", "and make it blue"]))).toBe(false);
+    expect(hasNoSkillYet(history(["and make it blue"], false))).toBe(false);
   });
 
   it("keeps the skill off after it was turned off", async () => {

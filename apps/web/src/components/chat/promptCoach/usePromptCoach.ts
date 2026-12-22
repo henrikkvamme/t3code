@@ -2,10 +2,11 @@ import { useEffect, useState, useSyncExternalStore } from "react";
 import type { ServerProviderSkill } from "@t3tools/contracts/server";
 
 import { randomUUID } from "~/lib/utils";
+import type { ComposerPromptHistory } from "../composerPromptHistory";
 import { coachClient, isCoachConfigured } from "./coachClient";
 import type { CoachMarks } from "./coachDecorations";
 import type { CoachEdit, PlacedEdit } from "./coachEdit";
-import { type AcceptedEdit, COACH_SKILL, createCoachStore } from "./coachStore";
+import { type AcceptedEdit, COACH_SKILL, createCoachStore, hasNoSkillYet } from "./coachStore";
 
 /** Names of folders, split by commas. The coach sees no draft from a project in one of them. */
 const SKIPPED_FOLDERS = new Set(
@@ -55,10 +56,11 @@ export function usePromptCoach(input: {
   readonly enabled: boolean;
   readonly cwd: string | null;
   readonly skills: ReadonlyArray<ServerProviderSkill>;
-  /** Prompts sent earlier in this thread, oldest first. */
-  readonly earlierPrompts: () => ReadonlyArray<string>;
+  /** A turn runs, so the message joins it. A message with a skill would wait for its end. */
+  readonly isRunning: boolean;
+  readonly readPromptHistory: () => ComposerPromptHistory;
 }): PromptCoach {
-  const { draftKey, draft, cwd, skills, earlierPrompts } = input;
+  const { draftKey, draft, cwd, skills, isRunning, readPromptHistory } = input;
   const [store] = useState(() => createCoachStore(coachClient, randomUUID));
   const { offer, kept, skill } = useSyncExternalStore(store.subscribe, store.getSnapshot);
   const enabled = isCoachConfigured && input.enabled && !isSkipped(cwd);
@@ -70,11 +72,12 @@ export function usePromptCoach(input: {
       draft,
       enabled,
       earlier: () =>
-        earlierPrompts()
-          .slice(-EARLIER_COUNT)
-          .map((prompt) => prompt.slice(0, EARLIER_LENGTH)),
+        readPromptHistory()
+          .entries.slice(-EARLIER_COUNT)
+          .map(({ prompt }) => prompt.slice(0, EARLIER_LENGTH)),
+      wantsSkill: () => hasNoSkillYet(readPromptHistory()),
     });
-  }, [store, draftKey, draft, enabled, earlierPrompts]);
+  }, [store, draftKey, draft, enabled, readPromptHistory]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels the running request and timer on unmount
   useEffect(() => () => store.dispose(), [store]);
 
@@ -96,7 +99,10 @@ export function usePromptCoach(input: {
   const steps = { step: offer?.step ?? 1, steps: offer?.steps ?? 1 };
   const showsKept = kept !== null && (offer === null || readKept !== kept);
   const offersSkill =
-    enabled && skills.some(({ name }) => name === COACH_SKILL) && !draft.includes(COACH_SKILL);
+    enabled &&
+    !isRunning &&
+    skills.some(({ name }) => name === COACH_SKILL) &&
+    !draft.includes(COACH_SKILL);
   const shownSkill = offersSkill ? skill : "none";
 
   return {
