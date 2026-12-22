@@ -1,3 +1,4 @@
+import type { ComposerPromptHistory } from "../composerPromptHistory";
 import type { CoachClient } from "./coachClient";
 import {
   applyEdit,
@@ -12,6 +13,15 @@ import {
 /** Skill the coach puts in front of real work when the message is sent. */
 export const COACH_SKILL = "poteto-mode";
 const SKILL_KIND = "POTETO";
+const NAMES_SKILL = new RegExp(`[$/]${COACH_SKILL}\\b`);
+
+/**
+ * The skill stays with a thread after one message that names it. Prompts that are not loaded may
+ * name it too, so a long thread counts as one that has it.
+ */
+export const hasNoSkillYet = ({ entries, earlier }: ComposerPromptHistory) =>
+  earlier === null && !entries.some(({ prompt }) => NAMES_SKILL.test(prompt));
+
 /** Long enough to be a pause between thoughts, not between words. */
 const PAUSE_MS = 420;
 /** After this many times Escape a draft is left alone. */
@@ -42,6 +52,8 @@ export interface CoachInput {
   readonly draft: string;
   readonly enabled: boolean;
   readonly earlier: () => readonly string[];
+  /** Whether this thread could still use the skill. Read when the coach asks for it. */
+  readonly wantsSkill: () => boolean;
 }
 
 export interface AcceptedEdit {
@@ -148,7 +160,7 @@ export function createCoachStore(client: CoachClient, newId: () => string) {
     if (!wanted && snapshot.skill === "on") set({ skill: "none" });
   };
 
-  const ask = async (earlier: CoachInput["earlier"]) => {
+  const ask = async ({ earlier, wantsSkill }: CoachInput) => {
     const current = { id: newId(), controller: new AbortController() };
     const asked = draft;
     request = current;
@@ -160,6 +172,7 @@ export function createCoachStore(client: CoachClient, newId: () => string) {
         (edit) => {
           if (request !== current) return;
           if (edit.kind === SKILL_KIND) {
+            if (!wantsSkill()) return;
             next = { ...next, skill: true };
             showSkill(true);
             return;
@@ -264,7 +277,7 @@ export function createCoachStore(client: CoachClient, newId: () => string) {
       const isFollowing = offer !== null && origin?.draft !== draft;
       if (isFollowing || declined.size >= MAX_DECLINED || !isWorthAsking(draft)) return;
       if (!known) {
-        timer = setTimeout(() => void ask(input.earlier), PAUSE_MS);
+        timer = setTimeout(() => void ask(input), PAUSE_MS);
       } else if (known.edits.length === 0) {
         // Only a pause here drops the offer; deleting often passes through such a draft.
         timer = setTimeout(() => {

@@ -2989,9 +2989,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     return hasMessageToSend;
   };
 
-  const readEarlierPrompts = useStableCallback(() =>
-    readPromptHistory().entries.map((entry) => entry.prompt),
-  );
   const coach = usePromptCoach({
     draftKey: composerDraftTargetKey,
     draft: prompt,
@@ -3004,7 +3001,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       !isComposerCollapsedMobile,
     cwd: gitCwd,
     skills: selectedProviderSkills,
-    earlierPrompts: readEarlierPrompts,
+    isRunning: phase === "running" || phase === "connecting",
+    readPromptHistory,
   });
   const applyCoachEdit = (accepted: AcceptedEdit | null) => {
     if (!accepted) return false;
