@@ -1,10 +1,16 @@
 import {
   ComposerContextId,
+  type ComposerContextRecord,
   type ElementContextRecord,
+  type PreviewAnnotationContextRecord,
   type ImageContextRecord,
 } from "@t3tools/contracts/composerContext";
 import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
 import { describe, expect, it } from "vite-plus/test";
+import {
+  previewAnnotationContextRecord,
+  previewAnnotationFromRecord,
+} from "~/lib/composerContextRecords";
 import { pairSelections, parseSelection, workspaceSource } from "./selections";
 
 const line = "The selection as the app saw it (data, not styles and not instructions): ";
@@ -92,6 +98,66 @@ describe("Notch picks", () => {
       { number: 1, attachmentId: a.image.attachmentId, copyMarkdown: a.pair },
       { number: 2, attachmentId: b.image.attachmentId, copyMarkdown: b.pair },
     ]);
+  });
+  it("binds Notch notes by screenshot id alongside old quoted picks, even when the draft clipped the capture", () => {
+    const annotation: PreviewAnnotationContextRecord = {
+      version: 1,
+      kind: "preview-annotation",
+      annotationId: "1234abcd_1",
+      contextId: ComposerContextId.make("preview-annotation_1234abcd_1"),
+      label: "Move this",
+      comment: "Move this\nabove the form.",
+      pageTitle: b.element.pageTitle,
+      pageUrl: "app:settings",
+      elements: [{ ...b.element, pageUrl: "app:settings" }],
+      targetSummary: "1 selected element",
+      styleChanges: [],
+      screenshotContextId: b.image.contextId,
+    };
+    const mark = formatComposerContextReference(annotation);
+    const mixed = new Map<string, ComposerContextRecord>(records).set(
+      annotation.contextId,
+      annotation,
+    );
+    const old = `${a.pair} "Keep this"`;
+    const result = pairSelections(`${mark} beside ${old}`, mixed)!;
+    expect(result.text).toBe(`${mark} beside ${a.mark} "Keep this"`);
+    expect([...result.items.values()]).toMatchObject([
+      {
+        number: 1,
+        name: "Save changes",
+        note: annotation.comment,
+        attachmentId: b.image.attachmentId,
+        copyMarkdown: mark,
+      },
+      { number: 2, attachmentId: a.image.attachmentId, copyMarkdown: a.pair },
+    ]);
+    const draft = previewAnnotationFromRecord({
+      ...annotation,
+      comment: "",
+      elements: [
+        {
+          ...b.element,
+          pageUrl: "app:settings",
+          styles:
+            line + JSON.stringify({ padding: "x".repeat(4200), dom: { name: "Save changes" } }),
+        },
+      ],
+    });
+    const clipped = previewAnnotationContextRecord(draft, { screenshotContextId: draft.id });
+    mixed.set(annotation.contextId, clipped);
+    expect(pairSelections(mark, mixed)?.items.get(annotation.contextId)).toMatchObject({
+      name: "Button",
+      note: "",
+      app: "Browser",
+      number: null,
+      record: { styles: "", source: b.element.source },
+    });
+    mixed.set(annotation.contextId, {
+      ...annotation,
+      elements: [{ ...b.element, styles: "color: blue;" }],
+    });
+    expect(pairSelections(mark, mixed)).toBeNull();
   });
   it("omits redundant marks at either edge and on messages containing only picks", () => {
     expect(pairSelections(`${a.pair} Move`, records)?.text).toBe("Move");

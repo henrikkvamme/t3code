@@ -246,9 +246,8 @@ import {
 import {
   type ComposerCitationCommentRequest,
   type ComposerPromptEditorHandle,
-  type ComposerPromptEditorProps,
-  ComposerPromptEditorTiptap as ComposerPromptEditor,
 } from "../ComposerPromptEditorTiptap";
+import { NotchComposer } from "./notchSelection/NotchComposer";
 import {
   ComposerContextActionsContext,
   composerContextRecordsFromDraft,
@@ -723,7 +722,7 @@ function ComposerMenuPromptEditor({
   searchKey,
   suggestionListId,
   ...editor
-}: Omit<ComposerPromptEditorProps, "activeSuggestionId" | "suggestionListId"> & {
+}: Omit<Parameters<typeof NotchComposer>[0], "activeSuggestionId" | "suggestionListId"> & {
   highlight: ComposerMenuHighlight;
   suggestions: ReadonlyArray<ComposerCommandItem>;
   searchKey: string | null;
@@ -731,7 +730,7 @@ function ComposerMenuPromptEditor({
 }) {
   const activeItemId = useComposerMenuActiveItemId(highlight, suggestions, searchKey);
   return (
-    <ComposerPromptEditor
+    <NotchComposer
       {...editor}
       suggestionListId={suggestionListId}
       activeSuggestionId={
@@ -5587,6 +5586,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                 ) : null}
                 <ComposerContextActionsContext value={composerContextActions}>
                   <ComposerMenuPromptEditor
+                    target={composerDraftTarget}
                     highlight={composerMenuHighlight}
                     suggestions={composerSuggestionsVisible ? composerMenuItems : NO_SUGGESTIONS}
                     searchKey={composerMenuSearchKey}
