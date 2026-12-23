@@ -107,6 +107,8 @@ import {
 import { loneVideoFrame } from "@t3tools/client-runtime/lone-video-frame";
 import { linkPastedSecretReferences } from "@t3tools/client-runtime/secret-request";
 import { SavedSecretChip } from "./SavedSecretChip";
+import { NotchMark, NotchMessage } from "./notchSelection/NotchMessage";
+import { pairSelections } from "./notchSelection/selections";
 import { UserMessageContextReferenceChip } from "./UserMessageContextChips";
 import {
   LONE_IMAGE_MIN_SIDE_PX,
@@ -759,7 +761,11 @@ function UserTimelineRow({
   const senderLabel =
     senderTitle || gt({ context: "sender of a message from another agent" })`Agent`;
   const resolvedContext = resolveUserMessageContext({ ...row.message, text: userMessage.text });
-  const body = splitUserMessageFileQuotes(resolvedContext.text, resolvedContext.records);
+  const picks = pairSelections(resolvedContext.text, resolvedContext.recordsById);
+  const body = splitUserMessageFileQuotes(
+    picks?.text ?? resolvedContext.text,
+    resolvedContext.records,
+  );
   const annotationImages = new Map(
     resolvedContext.records.flatMap((candidate) => {
       const record = asKnownContextRecord(candidate);
@@ -796,7 +802,9 @@ function UserTimelineRow({
   const chippedAttachmentIds = new Set(
     attachmentReferences.map((reference) => reference.attachmentId),
   );
-  const regularImages = userImages.filter((image) => !isAnnotationScreenshot(image));
+  const regularImages = userImages.filter(
+    (image) => !isAnnotationScreenshot(image) && !picks?.attachmentIds.has(image.id),
+  );
   const unchippedFiles = otherUserFiles.filter((file) => !chippedAttachmentIds.has(file.id));
   // Images or videos sent without words show as media, not as a bubble around them.
   const mediaOnly =
@@ -962,6 +970,8 @@ function UserTimelineRow({
     event.clipboardData.setData(COMPOSER_CONTEXT_CLIPBOARD_MIME, fragment);
   };
   const renderContextReference = (reference: ChatMarkdownContextReference) => {
+    const pick = reference.kind === "element" && picks?.items.get(reference.contextId);
+    if (pick) return <NotchMark pick={pick} />;
     const record = asKnownContextRecord(resolvedContext.recordsById.get(reference.contextId));
     if (record?.kind === "file" && userAudio.some((file) => file.id === record.attachmentId))
       return null;
@@ -1400,7 +1410,7 @@ function UserTimelineRow({
                 </div>
               ) : null}
               {fileCardsOnly || audioOnly ? null : (
-                <div onCopyCapture={onBodyCopyCapture}>
+                <NotchMessage picks={picks} images={userImages} onCopyCapture={onBodyCopyCapture}>
                   <CollapsibleUserMessageBody
                     text={body.text}
                     quotes={body.quotes}
@@ -1409,7 +1419,7 @@ function UserTimelineRow({
                     markdownCwd={ctx.markdownCwd}
                     collapsible={!folded}
                   />
-                </div>
+                </NotchMessage>
               )}
             </div>
           </div>
