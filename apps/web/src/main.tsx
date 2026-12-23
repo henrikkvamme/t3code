@@ -19,6 +19,9 @@ import.meta.hot?.dispose(stopTrackingKeyboardLayout);
 
 const router = startAppServices();
 
+if (isElectron)
+  void import("./notchBridge/notchBridge").then((module) => module.startNotchBridge());
+
 const cloudConfig = resolveCloudPublicConfig();
 const { clerkPublishableKey } = cloudConfig;
 
