@@ -970,7 +970,7 @@ function UserTimelineRow({
     event.clipboardData.setData(COMPOSER_CONTEXT_CLIPBOARD_MIME, fragment);
   };
   const renderContextReference = (reference: ChatMarkdownContextReference) => {
-    const pick = reference.kind === "element" && picks?.items.get(reference.contextId);
+    const pick = picks?.items.get(reference.contextId);
     if (pick) return <NotchMark pick={pick} />;
     const record = asKnownContextRecord(resolvedContext.recordsById.get(reference.contextId));
     if (record?.kind === "file" && userAudio.some((file) => file.id === record.attachmentId))

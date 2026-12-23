@@ -1,6 +1,6 @@
 import { fileDisplayName, resolveWorkspaceFilePath } from "@t3tools/shared/path";
 import { useGT, useMessages } from "gt-react";
-import { CheckIcon, ChevronDownIcon, ImageOffIcon, MousePointerClickIcon } from "lucide-react";
+import { CheckIcon, ChevronDownIcon, MousePointerClickIcon } from "lucide-react";
 import {
   createContext,
   use,
@@ -9,7 +9,6 @@ import {
   type ClipboardEventHandler,
   type ReactNode,
 } from "react";
-import { AttachmentImage } from "~/components/media/AttachmentImage";
 import { showAnchoredCopyErrorToast } from "~/components/ui/anchoredCopyToast";
 import { InlineButton } from "~/components/ui/button";
 import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "~/components/ui/popover";
@@ -24,6 +23,7 @@ import { resolvePanelFilePath } from "../ChatMarkdownMedia";
 import { buildExpandedImagePreview } from "../ExpandedImagePreview";
 import { TimelineRowCtx } from "../timelineRowContext";
 import { UserMessageElementDetails } from "../UserMessageContextChips";
+import { SelectionPicture, SelectionNumber } from "./SelectionParts";
 import { type NotchSelection, type pairSelections, workspaceSource } from "./selections";
 
 const Highlight = createContext<{
@@ -71,11 +71,7 @@ function Details({ pick, inline = false }: { pick: NotchSelection; inline?: bool
           (pick.number ?? <MousePointerClickIcon className="size-3.5" />)
         ) : (
           <>
-            {pick.number && (
-              <span className="me-0.5 flex h-5 min-w-5 shrink-0 items-center justify-center rounded-md bg-info/10 px-1 text-info-foreground tabular-nums">
-                {pick.number}
-              </span>
-            )}
+            {pick.number && <SelectionNumber number={pick.number} />}
             <span className="truncate" dir="auto">
               {pick.name}
             </span>
@@ -149,72 +145,53 @@ function Source({ path, line }: { path: string; line: number | null }) {
   );
 }
 
-function Picture({
-  image,
-  images,
-  name,
-}: {
-  image: ChatImageAttachment | undefined;
-  images: readonly ChatImageAttachment[];
-  name: string;
-}) {
-  const gt = useGT();
-  const { onImageExpand } = use(TimelineRowCtx);
-  const [state, setState] = useState<"loading" | "ready" | "failed">("loading");
-  if (!image || state === "failed") {
-    return (
-      <ImageOffIcon
-        aria-label={gt`Screenshot unavailable`}
-        className="size-5 text-muted-foreground"
-      />
-    );
-  }
-  return (
-    <>
-      {state === "loading" && <span className="absolute h-8 w-1/2 rounded-md bg-foreground/5" />}
-      {image.previewUrl && (
-        <button
-          type="button"
-          className="size-full cursor-zoom-in rounded-lg focus-visible:outline-2 focus-visible:outline-ring"
-          aria-label={gt`Preview ${{ label: name }}`}
-          onClick={() => {
-            const preview = buildExpandedImagePreview(images, image.id);
-            if (preview) onImageExpand(preview);
-          }}
-        >
-          <AttachmentImage
-            name={image.name}
-            mimeType={image.mimeType}
-            src={image.previewUrl}
-            alt=""
-            loading="lazy"
-            decoding="async"
-            className={cn("size-full object-scale-down", state === "loading" && "invisible")}
-            onLoad={() => setState("ready")}
-            onError={() => setState("failed")}
-          />
-        </button>
-      )}
-    </>
-  );
-}
-
 function Card({ pick, images }: { pick: NotchSelection; images: readonly ChatImageAttachment[] }) {
   const highlight = useHighlight(pick.record.contextId);
+  const { onImageExpand } = use(TimelineRowCtx);
   const image = images.find((entry) => entry.id === pick.attachmentId);
   const source = pick.record.source;
   return (
     <div
       {...highlight}
       data-markdown-copy={pick.copyMarkdown}
-      className="min-w-0 rounded-xl bg-background/70 p-1 transition-colors data-highlighted:bg-info/10 data-highlighted:ring-1 data-highlighted:ring-info/50"
+      className="@container/pick flex min-w-0 flex-col rounded-xl bg-background/70 p-1 transition-colors data-highlighted:bg-info/10 data-highlighted:ring-1 data-highlighted:ring-info/50"
     >
       <div className="relative flex h-28 items-center justify-center overflow-hidden rounded-lg bg-background/80">
-        <Picture key={image?.previewUrl} image={image} images={images} name={pick.name} />
+        <SelectionPicture
+          key={image?.previewUrl}
+          image={image}
+          name={pick.name}
+          onExpand={() => {
+            const preview = buildExpandedImagePreview(images, pick.attachmentId);
+            if (preview) onImageExpand(preview);
+          }}
+        />
       </div>
-      <div className="flex h-8 items-center gap-1.5 px-1.5 pt-1 text-xs text-foreground">
-        <Details pick={pick} />
-        {source?.fileName && <Source path={source.fileName} line={source.lineNumber} />}
+      {pick.note && (
+        <div
+          dir="auto"
+          className="px-1.5 pt-2 text-sm whitespace-pre-wrap wrap-anywhere text-message-foreground"
+        >
+          {pick.note}
+        </div>
+      )}
+      <div
+        className={cn(
+          "mt-auto flex h-8 items-center gap-1.5 px-1.5 pt-1 text-xs text-foreground",
+          pick.note !== undefined && "@max-[16rem]/pick:h-11",
+        )}
+      >
+        <div
+          className={cn(
+            "contents",
+            pick.note !== undefined &&
+              "@max-[16rem]/pick:flex @max-[16rem]/pick:min-w-0 @max-[16rem]/pick:flex-col @max-[16rem]/pick:items-start @max-[16rem]/pick:[&>span]:max-w-full",
+            pick.number && pick.note !== undefined && "@max-[16rem]/pick:[&>span]:ps-6.5",
+          )}
+        >
+          <Details pick={pick} />
+          {source?.fileName && <Source path={source.fileName} line={source.lineNumber} />}
+        </div>
         {pick.app && (
           <span className="ms-auto max-w-[24%] shrink-0 truncate text-muted-foreground" dir="auto">
             {pick.app}

@@ -25,6 +25,7 @@ import { createContext, type ReactElement, type ReactNode, use } from "react";
 import { msg, T, useGT, useMessages, plural, part } from "gt-react";
 import type { MessageResolver } from "../i18n/messages";
 import { ComposerContextActionsContext } from "./composerContextActions";
+import { useDraftMark } from "./chat/notchSelection/SelectionParts";
 
 import type { ComposerFileAttachment, ComposerImageAttachment } from "~/composerDraftStore";
 import { composerFileNeedsReattach } from "~/composerDraftStore";
@@ -513,6 +514,8 @@ function PreviewAnnotationContextChip(props: {
   detailsMode: ContextPresentationCapability["details"];
 }) {
   const m = useMessages();
+  const mark = useDraftMark(props.annotation.id);
+  if (mark) return mark;
   return (
     <ContextChip
       icon={<MousePointerClickIcon />}

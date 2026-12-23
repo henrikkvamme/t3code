@@ -175,5 +175,5 @@ What the fork changes:
 
 - **Prompt coach** (`components/chat/promptCoach`): suggests a better prompt while you type, Tab accepts it, and a card says why. To learn to write better prompts and to use skills.
 - **T3 Notch bridge** (`notchBridge`, `vite/sourceHints.ts`): point at a part of the app, say what to change, and the agent gets the component and its line.
-- **Selection cards** (`components/chat/notchSelection`): a T3 Notch selection shows as one card with its picture, in place of two chips.
+- **Selection cards** (`components/chat/notchSelection`): a T3 Notch selection shows as one card with its picture and note, in place of chips. In the composer the note can be edited before you send.
 - **Opening a thread shows its chat** (`ChatView.tsx`, `Sidebar.tsx`): a maximized right panel goes back to its normal size when you open or click the thread. Upstream keeps it maximized for each thread, so a click on the thread showed only the panel.
