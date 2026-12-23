@@ -2518,13 +2518,17 @@ export default function ChatView(props: ChatViewProps) {
     hasActiveSubagents,
     onDiffPanelOpen,
   });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- consumes a pending maximize request from the right panel store once the panel can maximize
-  useEffect(() => {
+  // Opening a thread shows its chat. Only a pending request, such as a link that opens in the browser panel, starts it maximized.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- applies the maximize request in the right panel store before the thread paints
+  useLayoutEffect(() => {
     if (!canMaximizeRightPanel) return;
-    if (useRightPanelStore.getState().consumeMaximizeRequest(routeThreadRef)) {
-      useRightPanelStore.getState().setMaximized(routeThreadRef, true);
-    }
-  }, [canMaximizeRightPanel, routeThreadRef]);
+    // Built here, because a ref that is new in each render would run this again and undo a maximize.
+    const ref = scopeThreadRef(environmentId, threadId);
+    const panels = useRightPanelStore.getState();
+    const maximized = panels.consumeMaximizeRequest(ref);
+    if (maximized || panels.byThreadKey[scopedThreadKey(ref)]?.maximized)
+      panels.setMaximized(ref, maximized);
+  }, [canMaximizeRightPanel, environmentId, threadId]);
   const {
     closeSurface: closeRightPanelSurface,
     closeSelectedSurfaces: closeSelectedRightPanelSurfaces,
