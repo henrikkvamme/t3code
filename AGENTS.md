@@ -158,3 +158,21 @@ Read the matching doc before changing code in that area; code review enforces th
 - No continuously repainting animations; they peg the GPU on high-refresh displays.
 - Security matters, but do not over-index on dev-mode or maintainer-only features. Read [SECURITY.md](SECURITY.md) before auditing or triaging reports.
 - If a rule here fights the task in front of you, say so loudly and get a human sign-off before breaking it.
+
+## This fork
+
+This is a personal fork of the web app. Upstream is `pingdotgg/t3code`. The commits on `prompt-tab` sit on the T3 Code release that the owner runs, and a nightly job rebases them onto the next one. The rules above still hold. These come on top:
+
+- Work on `prompt-tab` and commit straight to it. Never push to `upstream`.
+- Change only the web app (`apps/web`). The desktop app and the servers are the official releases, so a change there never reaches the owner.
+- Put new behavior in a folder of its own and keep the hook in an upstream file to a few lines, because each of those lines can conflict every night. Leave the translation files alone.
+- One commit per change, and say in its body what the owner wanted and why. An agent that merges a later release, or turns the change into a plugin, has only that to go by. Add a line to the list below for a new change.
+- Check with `effect-tsgo vp check <paths>`, and `vp test run --project unit <path>` in `apps/web`. When the owner asked for the change, commit it and then run `systemctl --user start t3-frontend` on the machine that holds this checkout. It builds, opens the build in a browser and puts it in the owner's window, in about four minutes.
+- A selection from T3 Notch names the component and the line it was drawn at. `source` is where the element is written, and `usedAt` is where that component is used. The line is from the build in the owner's window, so look for the component when the line does not fit.
+- This repository is public. Nothing personal, no host names.
+
+What the fork changes:
+
+- **Prompt coach** (`components/chat/promptCoach`): suggests a better prompt while you type, Tab accepts it, and a card says why. To learn to write better prompts and to use skills.
+- **T3 Notch bridge** (`notchBridge`, `vite/sourceHints.ts`): point at a part of the app, say what to change, and the agent gets the component and its line.
+- **Selection cards** (`components/chat/notchSelection`): a T3 Notch selection shows as one card with its picture, in place of two chips.
