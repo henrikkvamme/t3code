@@ -320,7 +320,7 @@ function UserMessagePreviewAnnotationDetails(props: {
   );
 }
 
-function UserMessageElementDetails({
+export function UserMessageElementDetails({
   record,
 }: {
   record: Extract<KnownComposerContextRecord, { kind: "element" }>;
