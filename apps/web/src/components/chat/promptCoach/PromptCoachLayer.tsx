@@ -11,80 +11,14 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "../../ui/tooltip";
 import { HiddenThreadContext } from "../backgroundThread";
 import { CoachFigure } from "./CoachFigure";
 import { type CoachPrinciple, isCoachConfigured, loadPrinciples } from "./coachClient";
+import { CARD_WIDTH, type CoachLayout, isSameLayout, measureLayout } from "./coachLayout";
 import { COACH_SKILL } from "./coachStore";
 import type { CoachNote, PromptCoach } from "./usePromptCoach";
 
-const CARD_WIDTH = 280;
-const GAP = 12;
-/** Room between the composer and what floats above it, clear of the skill chip on its edge. */
-const LIFT = 16;
 const FOLDED_KEY = "t3code:prompt-coach-folded";
-
-interface Layout {
-  readonly card: { readonly left: number; readonly top?: number; readonly bottom?: number };
-  /** Beside the composer there is room for the whole lesson. */
-  readonly isBeside: boolean;
-  readonly aside: { readonly left: number; readonly bottom: number; readonly maxWidth: number };
-}
 
 /** A suggestion on its own, without the joiner to the sentence before it. */
 const newWords = (text: string) => text.replace(/^[.\s]+/, "");
-
-const isSameLayout = (a: Layout, b: Layout) => JSON.stringify(a) === JSON.stringify(b);
-
-function measureLayout(
-  surface: HTMLElement,
-  card: HTMLElement | null,
-  aside: HTMLElement | null,
-): Layout | null {
-  const view = surface.ownerDocument.defaultView ?? window;
-  const composer = surface.getBoundingClientRect();
-  if (composer.width === 0) return null;
-  const pane = (
-    surface.closest("[data-chat-canvas]") ?? view.document.body
-  ).getBoundingClientRect();
-  const height = card?.offsetHeight ?? 0;
-
-  const details = view.document
-    .querySelector("[data-thread-details-card]")
-    ?.getBoundingClientRect();
-  const right = pane.right - composer.right;
-  const left = composer.left - pane.left;
-  const needed = CARD_WIDTH + GAP * 2;
-  const fitsBelow = composer.top + height + GAP <= view.innerHeight;
-  const top = fitsBelow ? composer.top : composer.bottom - height;
-  const hitsDetails =
-    details !== undefined &&
-    details.width > 0 &&
-    top < details.bottom + GAP &&
-    details.right > composer.right;
-  const isRight = right >= needed && !hitsDetails;
-  const isBeside = isRight || left >= needed;
-
-  const target = surface.querySelector(".coach-target")?.getBoundingClientRect();
-  const maxWidth = Math.min(480, composer.width - GAP * 2);
-  const asideWidth = Math.min(aside?.offsetWidth ?? 0, maxWidth);
-  // Over the words it is about, and inside the composer's edges.
-  const asideLeft = Math.min(
-    Math.max(composer.left, target?.left ?? 0) - GAP,
-    composer.right - GAP - asideWidth,
-  );
-  const above = view.innerHeight - composer.top + LIFT;
-  return {
-    isBeside,
-    card: isBeside
-      ? {
-          left: isRight ? pane.right - GAP - CARD_WIDTH : pane.left + GAP,
-          ...(fitsBelow ? { top: composer.top } : { bottom: view.innerHeight - composer.bottom }),
-        }
-      : { left: composer.left, bottom: above + (aside ? aside.offsetHeight + GAP / 2 : 0) },
-    aside: {
-      left: Math.max(composer.left + GAP, asideLeft),
-      bottom: above,
-      maxWidth,
-    },
-  };
-}
 
 /** Follows the composer: it grows, its pane is resized, and the page scrolls. */
 function useCoachLayout(
@@ -92,8 +26,8 @@ function useCoachLayout(
   card: HTMLElement | null,
   aside: HTMLElement | null,
   content: unknown,
-): Layout | null {
-  const [layout, setLayout] = useState<Layout | null>(null);
+): CoachLayout | null {
+  const [layout, setLayout] = useState<CoachLayout | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- places the card from the composer's DOM rect, tracking resize and scroll
   useLayoutEffect(() => {
     const surface = surfaceRef.current;
@@ -125,23 +59,26 @@ function useCoachLayout(
   return layout;
 }
 
-function usePrinciples(wanted: boolean) {
+function usePrinciples(hasNote: boolean) {
   const [principles, setPrinciples] = useState<ReadonlyMap<string, CoachPrinciple> | null>(null);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads the lessons from the coach service the first time a note shows
+  const [hasFailed, setHasFailed] = useState(false);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads the lessons from the coach service, before the first note so its card has its full height at once
   useEffect(() => {
-    if (!wanted || principles) return;
+    if (!isCoachConfigured || principles || (hasFailed && !hasNote)) return;
     let isCurrent = true;
     loadPrinciples().then(
       (loaded) => {
         if (isCurrent) setPrinciples(loaded);
       },
       // The note still says why; the next one tries again.
-      () => {},
+      () => {
+        if (isCurrent) setHasFailed(true);
+      },
     );
     return () => {
       isCurrent = false;
     };
-  }, [wanted, principles]);
+  }, [hasNote, hasFailed, principles]);
   return principles;
 }
 
@@ -239,7 +176,7 @@ function NoteCard(props: {
           isOpen ? "grid-rows-[1fr]" : "grid-rows-[0fr]",
         )}
       >
-        <div className="min-h-0 overflow-hidden" inert={!isOpen}>
+        <div data-prompt-coach-fold className="min-h-0 overflow-hidden" inert={!isOpen}>
           <div className="relative">
             <CoachFigure kind={edit.kind} accepted={accepted} />
             {steps > 1 ? (
@@ -274,7 +211,7 @@ function NoteCard(props: {
             isOpen ? "grid-rows-[1fr]" : "grid-rows-[0fr]",
           )}
         >
-          <div className="min-h-0 overflow-hidden" inert={!isOpen}>
+          <div data-prompt-coach-fold className="min-h-0 overflow-hidden" inert={!isOpen}>
             <div className="flex flex-col gap-2.5 border-border/65 border-t px-3.5 py-3">
               <p className="text-muted-foreground text-xs leading-relaxed">{principle.lesson}</p>
               <Example {...principle.example} />
@@ -365,7 +302,7 @@ export function PromptCoachLayer(props: {
   const isHidden = use(HiddenThreadContext);
   const [card, setCard] = useState<HTMLElement | null>(null);
   const [asideElement, setAsideElement] = useState<HTMLElement | null>(null);
-  const principles = usePrinciples(isCoachConfigured && note !== null);
+  const principles = usePrinciples(note !== null);
   const layout = useCoachLayout(surfaceRef, card, aside && asideElement, note);
   const shownNote = useLast(note);
   const shownAside = useLast(aside);
