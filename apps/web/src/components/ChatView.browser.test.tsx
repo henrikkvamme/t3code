@@ -57,6 +57,7 @@ import { cdp, commands, page, userEvent } from "vite-plus/test/browser";
 // takes 6-11s; importing it here keeps that out of the test's timeout.
 import "~/components/ChatView";
 import { deriveTimelineWorking } from "~/components/ChatView.logic";
+import * as hostPick from "~/components/chat/hostPick/pickEnvironments";
 import { environmentCatalog } from "~/connection/catalog";
 import {
   __resetClientSettingsPersistenceForTests,
@@ -166,6 +167,7 @@ vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (i
 
 // Null runs the real compression; a test sets it to hold an image in preparation.
 const compression = vi.hoisted(() => ({ gate: null as Promise<void> | null }));
+vi.mock(import("~/components/chat/hostPick/pickEnvironments"), { spy: true });
 vi.mock(import("~/lib/imageCompression"), async (original) => {
   const actual = await original();
   return {
@@ -335,17 +337,11 @@ it("a waiting send follows Auto balance to another machine, but not a project sw
   });
   let busy = other;
   let reading: Promise<unknown> = Promise.resolve();
-  using _resources = answerRpc(WS_METHODS.serverGetHostResources, (_input, environmentId) =>
-    Effect.promise(() => reading).pipe(
-      Effect.as({
-        sampledAt: 0,
-        cpuUtilization: environmentId === busy ? 0.9 : 0.1,
-        cpuCount: 8,
-        availableMemoryBytes: 8_000,
-        totalMemoryBytes: 16_000,
-      }),
-    ),
-  );
+  using _pick = vi
+    .spyOn(hostPick, "pickEnvironments")
+    .mockImplementation(() =>
+      reading.then(() => (busy === other ? [ENVIRONMENT_ID, other] : [other, ENVIRONMENT_ID])),
+    );
   const launchedOn: EnvironmentId[] = [];
   using _launch = answerRpc(ORCHESTRATION_V2_WS_METHODS.launchThread, (_input, environmentId) => {
     launchedOn.push(environmentId);

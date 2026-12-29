@@ -1,7 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { PrimaryConnectionTarget } from "@t3tools/client-runtime/connection";
-import { chooseLoadBalancedEnvironment } from "@t3tools/client-runtime/load-balancing";
 import * as Option from "effect/Option";
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { VcsListRefsInput, VcsRef } from "@t3tools/contracts/git";
@@ -26,6 +25,7 @@ import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
 import { useDraftEnvironmentRouting } from "./useDraftEnvironmentRouting";
 import { appAtomRegistry, AppAtomRegistryProvider } from "../../rpc/atomRegistry";
 import { draftFanoutSelectionsAtom } from "./chatViewSend";
+import type { pickEnvironments } from "./hostPick/pickEnvironments";
 
 const resources = vi.hoisted(() => ({
   projects: [] as EnvironmentProject[],
@@ -41,7 +41,7 @@ const resources = vi.hoisted(() => ({
         root: string,
       ) => Atom.Atom<AsyncResult.AsyncResult<ProjectReadFileResult, never>>
     >(),
-  refreshSelection: vi.fn<(ids: readonly EnvironmentId[]) => Promise<EnvironmentId | null>>(),
+  pick: vi.fn<typeof pickEnvironments>(),
   links: new Map<EnvironmentId, ReadonlyMap<EnvironmentId, string>>(),
 }));
 // The machines each environment links to, as the composer's send guard reads them.
@@ -50,30 +50,9 @@ vi.mock(import("../../state/peerLinks"), async (original) => ({
   useLinkedEnvironments: (environmentId: EnvironmentId | null) =>
     (environmentId && resources.links.get(environmentId)) || new Map(),
 }));
-vi.mock("../../hooks/useLoadBalancedEnvironment", () => ({
-  useLoadBalancedEnvironment: (
-    ids: readonly EnvironmentId[],
-    weights: Readonly<Record<string, number>>,
-  ) => ({
-    pending: false,
-    failed: false,
-    environmentId: chooseLoadBalancedEnvironment(
-      ids.map((environmentId) => ({
-        environmentId,
-        weight: weights[environmentId] ?? 50,
-        resources: {
-          sampledAt: 100_000,
-          cpuUtilization: 0.2,
-          cpuCount: 8,
-          availableMemoryBytes: 8000,
-          totalMemoryBytes: 16000,
-        },
-      })),
-      100_000,
-    ),
-    refresh: () => {},
-    refreshSelection: resources.refreshSelection,
-  }),
+vi.mock(import("./hostPick/pickEnvironments"), async (original) => ({
+  ...(await original()),
+  pickEnvironments: resources.pick,
 }));
 vi.mock("../../state/entities", () => ({
   useProjects: () => resources.projects,
@@ -164,7 +143,6 @@ function holdProjectFile() {
 }
 
 function setup() {
-  resources.refreshSelection.mockReset();
   resources.listRefs.mockReset();
   resources.getProjectFileQueryAtom.mockReset().mockReturnValue(projectFileAtom("{}"));
   resources.refs = [];
@@ -246,7 +224,7 @@ function setup() {
     projectGroupingSettings: DEFAULT_UNIFIED_SETTINGS,
     sendInFlightRef: { current: false },
   };
-  resources.refreshSelection.mockImplementation(async (ids) => (ids.includes(b) ? b : null));
+  resources.pick.mockReset().mockResolvedValue([b, a]);
   return { a, b, draftId, input, store };
 }
 
@@ -262,15 +240,16 @@ function withOfflineMachine(
 
 it("moves an automatic draft off the preferred machine when it goes offline", async () => {
   const { a, b, draftId, input, store } = setup();
-  const preferred = { ...input, loadBalancingSettings: { loadBalancingWeights: { [a]: 100 } } };
-  await using screen = await render(<Harness input={preferred} />);
+  await using screen = await render(<Harness input={input} />);
   expect(store.getDraftSession(draftId)?.environmentId).toBe(a);
-  await screen.rerender(<Harness input={withOfflineMachine(preferred, a)} />);
-  expect(store.getDraftSession(draftId)).toMatchObject({
-    environmentId: b,
-    environmentSelection: "auto",
-    loadBalancedEnvironmentId: b,
-  });
+  await screen.rerender(<Harness input={withOfflineMachine(input, a)} />);
+  await expect
+    .poll(() => store.getDraftSession(draftId))
+    .toMatchObject({
+      environmentId: b,
+      environmentSelection: "auto",
+      loadBalancedEnvironmentId: b,
+    });
   expect(store.getComposerDraft(draftId)?.prompt).toBe("Keep this prompt");
 });
 
@@ -370,7 +349,7 @@ it.each([
       environmentId: a,
       environmentSelection: "manual",
     });
-    expect(resources.refreshSelection).not.toHaveBeenCalled();
+    expect(resources.pick).not.toHaveBeenCalled();
     expect(store.getComposerDraft(draftId)?.prompt).toBe("Keep this prompt");
   },
 );
@@ -451,7 +430,10 @@ it("refreshes a stored automatic choice before sending an unsent draft", async (
   await expect.element(screen.getByText(a)).toBeInTheDocument();
   await screen.getByRole("button", { name: "Send" }).click();
   await expect.element(screen.getByText(b)).toBeInTheDocument();
-  expect(resources.refreshSelection).toHaveBeenCalledWith([a, b]);
+  expect(resources.pick).toHaveBeenCalledExactlyOnceWith({
+    draft: "Keep this prompt",
+    project: "Project",
+  });
   expect(store.getDraftSession(draftId)).toMatchObject({
     loadBalancedEnvironmentId: b,
     branch: "main",
@@ -480,7 +462,7 @@ it.each(["manual", "attachments", "promoted"] as const)(
     };
     await using screen = await render(<Harness input={withOfflineMachine(guardedInput, a)} />);
     await screen.getByRole("button", { name: "Send" }).click();
-    expect(resources.refreshSelection).not.toHaveBeenCalled();
+    expect(resources.pick).not.toHaveBeenCalled();
     expect(store.getDraftSession(draftId)?.environmentId).toBe(a);
   },
 );
@@ -488,7 +470,6 @@ it.each(["manual", "attachments", "promoted"] as const)(
 it("routes to a machine that reads the other attached threads through a link", async () => {
   const { a, b, draftId, input, store } = setup();
   resources.links.set(a, new Map([[b, "machine-b"]]));
-  resources.refreshSelection.mockImplementation(async (ids) => ids[0] ?? null);
   const onPrepared = vi.fn<NonNullable<HarnessProps["onPrepared"]>>();
   const attached = {
     ...input,
@@ -500,9 +481,80 @@ it("routes to a machine that reads the other attached threads through a link", a
   await using screen = await render(<Harness input={attached} onPrepared={onPrepared} />);
   await screen.getByRole("button", { name: "Send" }).click();
   await vi.waitFor(() => expect(onPrepared).toHaveBeenCalled());
-  expect(resources.refreshSelection).toHaveBeenCalledWith([a]);
   expect(onPrepared).toHaveBeenCalledWith(true);
   expect(store.getDraftSession(draftId)?.environmentId).toBe(a);
+});
+
+it.each(["offline", "without the provider", "manual only", "without the project"] as const)(
+  "takes the next pick when the first one is %s",
+  async (problem) => {
+    const { a, b, draftId, input, store } = setup();
+    const unusable = {
+      offline: withOfflineMachine(input, b),
+      "without the provider": {
+        ...input,
+        providersByEnvironment: new Map(input.providersByEnvironment).set(b, []),
+      },
+      "manual only": { ...input, loadBalancingSettings: { loadBalancingWeights: { [b]: 0 } } },
+      "without the project": {
+        ...input,
+        logicalProjectEnvironments: input.logicalProjectEnvironments.filter(
+          ({ environmentId }) => environmentId !== b,
+        ),
+      },
+    }[problem];
+    const onPrepared = vi.fn();
+    await using screen = await render(<Harness input={unusable} onPrepared={onPrepared} />);
+    await screen.getByRole("button", { name: "Send" }).click();
+    await vi.waitFor(() => expect(onPrepared).toHaveBeenCalledWith(true));
+    expect(store.getDraftSession(draftId)?.environmentId).toBe(a);
+  },
+);
+
+it("sends a draft that has no machine yet, also when nobody answers the pick", async () => {
+  const { a, draftId, input, store } = setup();
+  store.setDraftThreadContext(draftId, {
+    environmentSelection: "auto",
+    loadBalancedEnvironmentId: null,
+  });
+  const background = Promise.withResolvers<readonly EnvironmentId[]>();
+  resources.pick.mockReturnValueOnce(background.promise).mockResolvedValue([]);
+  const onPrepared = vi.fn();
+  await using screen = await render(
+    <Harness
+      input={{ ...input, draftThread: store.getDraftSession(draftId) }}
+      onPrepared={onPrepared}
+    />,
+  );
+  await screen.getByRole("button", { name: "Send" }).click();
+  await vi.waitFor(() => expect(onPrepared).toHaveBeenCalledWith(true));
+  expect(store.getDraftSession(draftId)).toMatchObject({
+    environmentId: a,
+    loadBalancedEnvironmentId: a,
+  });
+});
+
+it("asks once for a new draft, not for each letter, and again with the text at the send", async () => {
+  const { b, draftId, input, store } = setup();
+  store.setDraftThreadContext(draftId, {
+    environmentSelection: "auto",
+    loadBalancedEnvironmentId: null,
+  });
+  const background = Promise.withResolvers<readonly EnvironmentId[]>();
+  resources.pick.mockReturnValueOnce(background.promise);
+  const onPrepared = vi.fn();
+  const props = { ...input, draftThread: store.getDraftSession(draftId) };
+  await using screen = await render(<Harness input={props} onPrepared={onPrepared} />);
+  for (const text of ["Render", "Render it", "Render it in Blender"]) {
+    await act(async () => store.setPrompt(draftId, text));
+    await screen.rerender(<Harness input={{ ...props }} onPrepared={onPrepared} />);
+  }
+  expect(resources.pick).toHaveBeenCalledOnce();
+  await screen.getByRole("button", { name: "Send" }).click();
+  await vi.waitFor(() => expect(onPrepared).toHaveBeenCalledWith(true));
+  expect(resources.pick).toHaveBeenCalledTimes(2);
+  expect(resources.pick).toHaveBeenLastCalledWith({ draft: "Render it in Blender", project: "" });
+  expect(store.getDraftSession(draftId)?.environmentId).toBe(b);
 });
 
 function fanoutSetup() {
@@ -734,7 +786,8 @@ it.each([
 );
 
 it("keeps a remote base the user picked when the draft switches to Auto balance", async () => {
-  const { draftId, input, store } = fanoutSetup();
+  const { a, draftId, input, store } = fanoutSetup();
+  resources.pick.mockResolvedValue([a]);
   store.setDraftThreadContext(draftId, { envMode: "worktree", branch: "origin/release/next" });
   await using screen = await render(
     <Harness input={{ ...input, draftThread: store.getDraftSession(draftId) }} />,
@@ -770,7 +823,6 @@ it("keeps a remote base the user picked when Auto balance moves the draft to ano
     <Harness
       input={{
         ...input,
-        loadBalancingSettings: { loadBalancingWeights: { [b]: 100 } },
         draftThread: store.getDraftSession(draftId),
       }}
     />,

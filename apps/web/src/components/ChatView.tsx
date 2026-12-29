@@ -2260,8 +2260,6 @@ export default function ChatView(props: ChatViewProps) {
   );
 
   const {
-    needsLoadBalancing,
-    loadBalancing,
     refreshBeforeSend,
     onAutoEnvironmentStable,
     autoEnvironmentLabel,
@@ -3840,7 +3838,6 @@ export default function ChatView(props: ChatViewProps) {
     worktreeRepositories,
     startFromOrigin,
     localCheckoutBranchMismatch,
-    logicalProjectEnvironments,
     providerInstanceEntries,
     composerRef,
     composerDraftTarget,
@@ -3867,8 +3864,6 @@ export default function ChatView(props: ChatViewProps) {
     usageLimitsOffered,
     openUsageLimits,
     clearUsageLimitsFor,
-    needsLoadBalancing,
-    loadBalancing,
     refreshBeforeSend,
     readPendingEnvironmentChange,
     pendingApprovals,
@@ -4075,7 +4070,6 @@ export default function ChatView(props: ChatViewProps) {
     !isRevertingCheckpoint &&
     !threadDetailLoading &&
     clientSettingsHydrated &&
-    !needsLoadBalancing &&
     !activeEnvironmentUnavailable &&
     !activePendingUserInput &&
     !feedbackUploading;

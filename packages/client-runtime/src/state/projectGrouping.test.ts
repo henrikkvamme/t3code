@@ -6,7 +6,6 @@ import { mSource, type M } from "gt-i18n";
 import { describe, expect, it } from "vite-plus/test";
 
 import type { EnvironmentProject } from "./models.ts";
-import { chooseLoadBalancedEnvironment } from "../load-balancing.ts";
 import { projectHasReadyProvider, resolveNewThreadProject } from "./newThreadProject.ts";
 import {
   buildProjectGroups,
@@ -22,78 +21,6 @@ import {
 
 const environmentId = EnvironmentId.make("environment");
 
-describe("load balancing shared project machines", () => {
-  const now = 100_000;
-  const gib = 1024 ** 3;
-  const resources = {
-    sampledAt: now,
-    cpuUtilization: 0.2,
-    cpuCount: 8,
-    availableMemoryBytes: 8 * gib,
-    totalMemoryBytes: 16 * gib,
-  };
-
-  it("compares three machines using free capacity and preference", () => {
-    const laptop = {
-      environmentId: "laptop",
-      resources: { ...resources, availableMemoryBytes: 6 * gib },
-      weight: 50,
-    };
-    const large = {
-      ...resources,
-      cpuCount: 16,
-      availableMemoryBytes: 10 * gib,
-      totalMemoryBytes: 128 * gib,
-    };
-    const server = { environmentId: "server", resources: large, weight: 50 };
-    const busy = {
-      environmentId: "busy",
-      resources: { ...large, cpuUtilization: 0.9, availableMemoryBytes: 120 * gib },
-      weight: 50,
-    };
-    const preferred = { ...laptop, weight: 100 };
-    const busyPreferred = {
-      ...preferred,
-      resources: { ...laptop.resources, cpuUtilization: 0.9 },
-    };
-    expect(chooseLoadBalancedEnvironment([laptop, server, busy], now)).toBe("server");
-    expect(chooseLoadBalancedEnvironment([laptop, busy], now)).toBe("laptop");
-    expect(chooseLoadBalancedEnvironment([preferred, server, busy], now)).toBe("laptop");
-    expect(chooseLoadBalancedEnvironment([busyPreferred, server], now)).toBe("server");
-  });
-
-  it("rejects stale, unknown, excluded and saturated machines", () => {
-    expect(
-      chooseLoadBalancedEnvironment(
-        [
-          {
-            environmentId: "stale",
-            resources: { ...resources, sampledAt: now - 15_001 },
-            weight: 1,
-          },
-          { environmentId: "unknown", resources: null, weight: 1 },
-          {
-            environmentId: "no-cpu-sample",
-            resources: { ...resources, cpuUtilization: null },
-            weight: 1,
-          },
-          { environmentId: "excluded", resources, weight: 0 },
-          {
-            environmentId: "cpu-full",
-            resources: { ...resources, cpuUtilization: 0.95 },
-            weight: 1,
-          },
-          {
-            environmentId: "memory-full",
-            resources: { ...resources, availableMemoryBytes: 100 },
-            weight: 1,
-          },
-        ],
-        now,
-      ),
-    ).toBeNull();
-  });
-});
 const repositoryIdentity = {
   canonicalKey: "github.com/t3tools/t3code",
   locator: {

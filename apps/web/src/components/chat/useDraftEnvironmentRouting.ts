@@ -2,7 +2,6 @@ import { useMessages, msg, useGT } from "gt-react";
 import { pastedSecretReferenceFiles } from "@t3tools/client-runtime/secret-request";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
-import { useLoadBalancedEnvironment } from "../../hooks/useLoadBalancedEnvironment";
 import { useLogicalProjectEnvironments } from "../../hooks/useLogicalProjectEnvironments";
 import { useScratchProject } from "../../hooks/useScratchProject";
 import { useStableCallback } from "../../hooks/useStableCallback";
@@ -37,7 +36,9 @@ import { useLinkedEnvironments } from "../../state/peerLinks";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import type { DraftSessionState } from "../../composerDraftStore";
-import { environmentsReadingEveryThread, loadBalancingSendWarning } from "./composerSend.logic";
+import { environmentsReadingEveryThread } from "./composerSend.logic";
+import { firstUsable } from "./hostPick/pickEnvironments";
+import { useHostPick } from "./hostPick/useHostPick";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { retargetDraftWorkspace } from "../../lib/retargetDraftWorkspace";
 import { trackPendingWorkspaceDefault } from "../../lib/draftWorkspaceDefaults";
@@ -186,9 +187,10 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
     draftEnvironmentId,
     linkedEnvironments,
   });
-  const loadBalancing = useLoadBalancedEnvironment(
-    needsLoadBalancing ? loadBalancingCandidates : [],
-    loadBalancingSettings.loadBalancingWeights,
+  const hostPick = useHostPick(
+    needsLoadBalancing ? draftId : null,
+    loadBalancingCandidates,
+    draftEnvironmentId,
   );
   const mountedRoutingScope = useRef<object | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- invalidates send preparation when the draft or project scope closes
@@ -236,9 +238,7 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
     const scope = mountedRoutingScope.current;
     if (!originalDraft || originalDraft.promotedTo || !scope) return null;
     const shouldBalance =
-      automaticEnvironment &&
-      originalDraft.loadBalancedEnvironmentId != null &&
-      !composerHasAttachments;
+      automaticEnvironment && !composerHasAttachments && loadBalancingCandidates.length > 0;
     if (
       !shouldBalance &&
       (!isGitRepo ||
@@ -278,9 +278,6 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
         (!shouldBalance ||
           (current.input.automaticEnvironment &&
             !current.input.composerHasAttachments &&
-            current.input.loadBalancingSettings.loadBalancingWeights ===
-              loadBalancingSettings.loadBalancingWeights &&
-            current.loadBalancingCandidates.join("\n") === loadBalancingCandidates.join("\n") &&
             useComposerDraftStore.getState().getComposerDraft(draftId) === composerDraft))
         ? current
         : null;
@@ -308,28 +305,19 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
         return true;
       });
     }
-    return loadBalancing.refreshSelection(loadBalancingCandidates).then(async (environmentId) => {
+    return hostPick.askAgain(draftId).then(async (picked) => {
       const current = readCurrentRouting();
       if (!current) return "changed";
+      const environmentId = firstUsable(
+        picked,
+        current.loadBalancingCandidates,
+        originalDraft.environmentId,
+      );
       const target = current.input.logicalProjectEnvironments.find(
         (candidate) => candidate.environmentId === environmentId,
       );
-      if (!target?.projectId) {
-        toastManager.add({
-          type: "warning",
-          ...loadBalancingSendWarning(
-            {
-              pending: false,
-              threadContexts: referencedThreadContexts,
-              candidateEnvironmentIds: loadBalancingCandidates,
-              draftEnvironmentId,
-              linkedEnvironments,
-            },
-            m,
-          ),
-        });
-        return false;
-      }
+      // The last usable machine left during the wait; the send says what is wrong with this one.
+      if (!target?.projectId) return true;
       const projectRef = scopeProjectRef(target.environmentId, target.projectId);
       const moved = changesProject(originalDraft, projectRef);
       const workspace = moved ? await readDestinationWorkspace(originalDraft, projectRef) : {};
@@ -376,14 +364,14 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
   useEffect(() => {
     if (
       !needsLoadBalancing ||
-      loadBalancing.pending ||
+      hostPick.pending ||
       !draftId ||
       isEnvironmentChanging ||
       sendInFlightRef.current
     )
       return;
     const target = logicalProjectEnvironments.find(
-      (environment) => environment.environmentId === loadBalancing.environmentId,
+      (environment) => environment.environmentId === hostPick.environmentId,
     );
     if (!target?.projectId) return;
     const draft = getDraftSession(draftId);
@@ -431,8 +419,8 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
     }
   }, [
     needsLoadBalancing,
-    loadBalancing.pending,
-    loadBalancing.environmentId,
+    hostPick.pending,
+    hostPick.environmentId,
     isEnvironmentChanging,
     draftId,
     logicalProjectEnvironments,
@@ -485,14 +473,6 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
     environmentChangeRef.current?.controller.abort();
     environmentChangeRef.current = null;
     setBusyEnvironmentChange(null);
-    loadBalancing.refresh(
-      logicalProjectEnvironments
-        .filter(
-          ({ environmentId }) =>
-            environmentById.get(environmentId)?.connection.phase === "connected",
-        )
-        .map(({ environmentId }) => environmentId),
-    );
     const draft = getDraftSession(draftId);
     setDraftThreadContext(draftId, {
       environmentSelection: "auto",
@@ -503,13 +483,9 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
   };
   const onAutoEnvironmentStable = useStableCallback(onAutoEnvironment);
   const autoEnvironmentLabel = automaticEnvironment
-    ? !needsLoadBalancing
-      ? gt`Auto balance`
-      : loadBalancing.pending
-        ? gt`Checking machines…`
-        : loadBalancing.failed
-          ? gt`Auto balance unavailable`
-          : gt`Auto balance`
+    ? needsLoadBalancing && hostPick.pending
+      ? gt`Checking machines…`
+      : gt`Auto balance`
     : undefined;
 
   const onEnvironmentChange = (nextEnvironmentId: EnvironmentId) => {
@@ -680,8 +656,6 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
   const onEnvironmentChangeStable = useStableCallback(onEnvironmentChange);
 
   return {
-    needsLoadBalancing,
-    loadBalancing,
     refreshBeforeSend,
     onAutoEnvironmentStable,
     autoEnvironmentLabel,
